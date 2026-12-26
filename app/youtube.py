@@ -175,10 +175,10 @@ def _with_fmt(url: str, ext: str) -> str:
 def _caption_text(
     info: dict[str, Any],
     *,
-    timeout: float = 25.0,
+    timeout: float = 15.0,
 ) -> tuple[str, str, str] | None:
     """Return ``(text, source, language)`` for the best usable caption track."""
-    candidates = list(iter_caption_candidates(info))
+    candidates = list(iter_caption_candidates(info, limit=6))
     if not candidates:
         return None
 

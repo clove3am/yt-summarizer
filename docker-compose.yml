@@ -34,7 +34,7 @@ services:
   # Optional auto-updater: `docker compose --profile autoupdate up -d`
   # It polls GHCR hourly and restarts this container when a newer image exists.
   watchtower:
-    image: containrrr/watchtower:latest
+    image: containrrr/watchtower:1.7.1
     container_name: yt-summarizer-watchtower
     restart: unless-stopped
     profiles: ["autoupdate"]
