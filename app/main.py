@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import settings
+from .stagger import StaggerGate
 from .summarize import SummaryError, summarise
 from .youtube import VideoError, fetch_video, now_iso, version_string
 
@@ -29,15 +30,18 @@ VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 _ytdlp_sem = asyncio.Semaphore(settings.max_parallel)
 _llm_sem = asyncio.Semaphore(max(2, settings.max_parallel))
+_stagger = StaggerGate(settings.ytdlp_stagger_min, settings.ytdlp_stagger_max)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     log.info(
-        "yt-summarizer ready | model=%s | yt-dlp=%s | auth=%s",
+        "yt-summarizer ready | model=%s | yt-dlp=%s | auth=%s | stagger=%s-%ss",
         settings.mistral_model,
         version_string(),
         "on" if settings.auth_enabled else "off",
+        _stagger.bounds[0],
+        _stagger.bounds[1],
     )
     if not settings.mistral_api_key:
         log.warning("MISTRAL_API_KEY is not set - summaries will fail until it is configured")
@@ -46,7 +50,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="YouTube Watch Later Digest",
-    version="1.0.0",
+    version="1.1.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -112,6 +116,10 @@ async def health() -> dict:
         "ytdlp": version_string(),
         "mistralConfigured": bool(settings.mistral_api_key),
         "authEnabled": settings.auth_enabled,
+        "ytdlpStagger": {
+            "min": settings.ytdlp_stagger_min,
+            "max": settings.ytdlp_stagger_max,
+        },
     }
 
 
@@ -124,6 +132,9 @@ async def summarize_endpoint(payload: SummarizeRequest):
     started = time.perf_counter()
 
     try:
+        # Space out YouTube lookups by a random delay (1-10s by default) so a
+        # pasted list does not hammer the extractor in one burst.
+        stagger_waited = await _stagger.wait()
         async with _ytdlp_sem:
             video = await asyncio.to_thread(fetch_video, video_id, settings)
     except VideoError as exc:
@@ -154,11 +165,14 @@ async def summarize_endpoint(payload: SummarizeRequest):
         video.transcript.chars,
         truncated,
     )
+    if stagger_waited >= 0.05:
+        log.debug("staggered %s by %.1fs", video_id, stagger_waited)
 
     return {
         "ok": True,
         "id": video.id,
         "elapsedMs": elapsed_ms,
+        "staggerMs": int(stagger_waited * 1000),
         "video": {
             "id": video.id,
             "title": video.title,

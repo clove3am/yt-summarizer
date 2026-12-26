@@ -22,26 +22,8 @@ services:
       timeout: 6s
       retries: 3
       start_period: 15s
-    labels:
-      # Watchtower only touches containers with this label (see the profile below).
-      com.centurylinklabs.watchtower.enable: "true"
     # Optional: only needed when YouTube asks for a sign-in check, or when you
     # want yt-dlp's cache to survive container restarts.
     # volumes:
     #   - ./cookies.txt:/data/cookies.txt:ro
     #   - ./data:/home/app/.cache
-
-  # Optional auto-updater: `docker compose --profile autoupdate up -d`
-  # It polls GHCR hourly and restarts this container when a newer image exists.
-  watchtower:
-    image: containrrr/watchtower:1.7.1
-    container_name: yt-summarizer-watchtower
-    restart: unless-stopped
-    profiles: ["autoupdate"]
-    environment:
-      WATCHTOWER_LABEL_ENABLE: "true" # never touch containers without the label
-      WATCHTOWER_CLEANUP: "true"
-      WATCHTOWER_POLL_INTERVAL: "3600"
-      TZ: "${TZ:-Pacific/Auckland}"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock

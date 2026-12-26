@@ -46,6 +46,13 @@ _BOT_MARKERS = (
     "confirm your age",
     "age-restricted",
 )
+_FORMAT_ERROR_MARKERS = (
+    "requested format is not available",
+    "no video formats found",
+    "no formats found",
+)
+# Client order used only when YouTube refuses to hand out formats to the default client.
+_FORMAT_RETRY_CLIENTS = ("web_embedded", "android", "ios")
 
 
 class VideoError(Exception):
@@ -114,6 +121,9 @@ def _player_opts(settings: Settings, player_client: str | None) -> dict[str, Any
         "socket_timeout": 20,
         "retries": 2,
         "extractor_retries": 1,
+        # Metadata + subtitles only: videos with no playable formats (DRM, live,
+        # region locks) must still resolve instead of raising a format error.
+        "ignore_no_formats_error": True,
     }
     if settings.cookies_file:
         opts["cookiefile"] = settings.cookies_file
@@ -122,6 +132,23 @@ def _player_opts(settings: Settings, player_client: str | None) -> dict[str, Any
     if player_client:
         opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
     return opts
+
+
+def _ensure_real_info(info: dict[str, Any], video_id: str) -> None:
+    """Reject the placeholder metadata yt-dlp invents for unavailable videos.
+
+    yt-dlp normally raises for a missing video. With ``ignore_no_formats_error``
+    it can instead return an info dict whose title is ``"<extractor> video #<id>"``;
+    summarising that would invent content, so treat it as unavailable.
+    """
+    title = str(info.get("title") or "").strip()
+    if not title:
+        return
+    placeholder = re.fullmatch(
+        rf"[\w.:-]+\s+video\s+#{re.escape(video_id)}", title, flags=re.IGNORECASE
+    )
+    if placeholder:
+        raise VideoError("unavailable", "This video is unavailable, private, or removed.")
 
 
 def _extract_info(video_id: str, settings: Settings, player_client: str | None = None) -> dict[str, Any]:
@@ -163,6 +190,7 @@ def _extract_info(video_id: str, settings: Settings, player_client: str | None =
         if not entries:
             raise VideoError("unavailable", "This video is unavailable.")
         info = entries[0]
+    _ensure_real_info(info, video_id)
     return info
 
 
@@ -243,11 +271,34 @@ def fetch_video(video_id: str, settings: Settings) -> Video:
     because the timedtext endpoint can rate-limit individual clients. If no
     captions can be obtained, the description is used and flagged as inferred.
     """
-    info = _extract_info(video_id, settings)
+    try:
+        info = _extract_info(video_id, settings)
+    except VideoError as exc:
+        if not any(marker in exc.message.lower() for marker in _FORMAT_ERROR_MARKERS):
+            raise
+        # Some videos only expose formats to certain player clients. Retry before
+        # giving up so a format-selection quirk does not lose the whole video.
+        info = None
+        last_error: VideoError = exc
+        for client in _FORMAT_RETRY_CLIENTS:
+            try:
+                info = _extract_info(video_id, settings, player_client=client)
+                log.info("recovered %s using player client %s", video_id, client)
+                break
+            except VideoError as retry_exc:
+                last_error = retry_exc
+        if info is None:
+            raise VideoError(
+                "unavailable",
+                "YouTube would not provide this video's formats (it may be DRM-protected or region-locked).",
+            ) from last_error
 
     title = _clean_title(str(info.get("title") or info.get("fulltitle") or "Untitled video"))
     description = _clean_description(str(info.get("description") or ""))
-    channel = str(info.get("channel") or info.get("uploader") or "Unknown channel").strip()
+    channel = str(info.get("channel") or info.get("uploader") or "").strip()
+    if channel.upper() in {"NA", "N/A"}:
+        channel = ""
+    channel = channel or "Unknown channel"
     channel_url = info.get("channel_url") or info.get("uploader_url")
     duration = info.get("duration")
     if isinstance(duration, float):

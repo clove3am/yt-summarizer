@@ -4,10 +4,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  schedule:
-    # Weekly rebuild so the image picks up new yt-dlp extractors and base-image
-    # security fixes even when the app code has not changed.
-    - cron: "23 3 * * 1"
+  # yt-dlp rebuilds are triggered by .github/workflows/ytdlp-release.yml as soon
+  # as PyPI publishes a new release, rather than on a weekly schedule.
   workflow_dispatch:
     inputs:
       ytdlp_version:

@@ -1,0 +1,99 @@
+name: yt-dlp release watcher
+
+# yt-dlp ships extractor fixes most weeks. Instead of rebuilding on a fixed
+# schedule, check PyPI hourly and trigger the container build only when a new
+# release is actually newer than the last successful image build.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ytdlp-release-watcher
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Rebuild when PyPI has a new yt-dlp
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare latest release with the newest image build
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.request
+          from datetime import datetime, timezone
+
+          def parse(ts: str) -> datetime:
+              return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+          with urllib.request.urlopen("https://pypi.org/pypi/yt-dlp/json", timeout=20) as response:
+              data = json.load(response)
+
+          version = data["info"]["version"]
+          files = data["releases"].get(version) or []
+          timestamps = [item.get("upload_time_iso_8601") for item in files]
+          timestamps = [value for value in timestamps if value]
+          released = min(parse(value) for value in timestamps) if timestamps else datetime.now(timezone.utc)
+
+          request = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}"
+              "/actions/workflows/docker.yml/runs?status=success&per_page=1",
+              headers={
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+              },
+          )
+          with urllib.request.urlopen(request, timeout=20) as response:
+              runs = json.load(response).get("workflow_runs") or []
+
+          built = parse(runs[0]["created_at"]) if runs else datetime.min.replace(tzinfo=timezone.utc)
+          needed = released > built
+
+          print(f"latest yt-dlp: {version} (released {released.isoformat()})")
+          print(f"last successful image build: {built.isoformat()}")
+          print("rebuild needed" if needed else "image is already newer than the release")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write(f"needed={'true' if needed else 'false'}\n")
+              handle.write(f"version={version}\n")
+          PY
+
+      - name: Check for a build already in flight
+        id: inflight
+        if: steps.compare.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/${{ github.repository }}/actions/workflows/docker.yml/runs?per_page=5" \
+            --jq '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress")] | length')
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger image rebuild for the new yt-dlp
+        if: steps.compare.outputs.needed == 'true' && steps.inflight.outputs.count == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run docker.yml --ref main -f ytdlp_version=${{ steps.compare.outputs.version }}
+          echo "Triggered docker.yml for yt-dlp ${{ steps.compare.outputs.version }}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### yt-dlp release check"
+            echo ""
+            echo "- Latest PyPI version: \`${{ steps.compare.outputs.version }}\`"
+            echo "- Rebuild needed: **${{ steps.compare.outputs.needed }}**"
+            if [ "${{ steps.compare.outputs.needed }}" = "true" ]; then
+              echo "- Builds in flight: ${{ steps.inflight.outputs.count }}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

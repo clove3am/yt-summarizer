@@ -22,8 +22,10 @@ summarises what is new and drops anything you removed.
   and keeps your API key private.
 - **Re-run friendly** — videos already in the library are reused without another API call; videos
   no longer in the pasted list are removed.
+- **Polite pacing** — yt-dlp lookups start 1–10 s apart (random, configurable) so a long list does not
+  hammer YouTube; extractions and summaries still overlap.
 - **Home-server ready** — one small multi-arch container (amd64/arm64), health endpoint, optional
-  basic auth, and a weekly GitHub Action that republishes the image with the newest yt-dlp.
+  basic auth, and CI that republishes the image as soon as a new yt-dlp release appears on PyPI.
 
 ## How it works
 
@@ -78,17 +80,16 @@ docker compose up -d
 > The compose file expects `.env` in the same directory. Keep the container on a trusted LAN, or put
 > it behind your reverse proxy — see *Access control* below.
 
-### Auto-updates (Watchtower)
+### Updating
 
-The compose file includes an optional Watchtower service that is restricted by label to **only** this
-container, so it will never restart unrelated containers on your server:
+There is no auto-updater in the compose file — update whenever it suits your setup:
 
 ```bash
-docker compose --profile autoupdate up -d
+docker compose pull && docker compose up -d
 ```
 
-Watchtower polls GHCR hourly. When a new image appears (weekly rebuild, new commit, or pinned yt-dlp
-release) it pulls it and restarts the app. Your summaries are in the browser, so restarts lose nothing.
+Your summaries live in the browser, so replacing or restarting the container loses nothing. Hook the
+two commands into whatever updater you already run.
 
 ### Access control
 
@@ -125,6 +126,8 @@ echo "$GHCR_PAT" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
 | `MAX_PARALLEL` | `3` | Concurrent video jobs inside the container. |
 | `MAX_TRANSCRIPT_CHARS` | `90000` | Transcripts longer than this are trimmed in the middle. |
 | `HTTP_TIMEOUT` | `45` | Mistral request timeout, seconds. |
+| `YTDLP_STAGGER_MIN` | `1` | Minimum random pause between YouTube lookups, seconds. |
+| `YTDLP_STAGGER_MAX` | `10` | Maximum random pause between YouTube lookups. Set both to `0` to disable. |
 | `YTDLP_COOKIES_FILE` | *(unset)* | Path to a Netscape `cookies.txt` for age-restricted videos. |
 | `YTDLP_PROXY` | *(unset)* | Proxy for yt-dlp, e.g. `http://192.168.1.10:8080`. |
 | `LOG_LEVEL` | `info` | `debug` adds caption fetch detail. |
@@ -145,20 +148,23 @@ services:
 
 yt-dlp ships extractor fixes constantly — a stale copy is the usual cause of "could not read the video".
 
-This repo handles it in two layers:
+This repo handles it in three steps:
 
-1. **Image builds always install the newest yt-dlp.** `Dockerfile` runs `pip install --upgrade yt-dlp`
-   (the exact version is printed in the build log). The [`Publish container`](.github/workflows/docker.yml)
-   workflow rebuilds **weekly** (Mondays 03:23 UTC) and on every push/tag, and runs the Python and
-   front-end tests first.
-2. **The server pulls the new image automatically** if you enable the Watchtower profile above.
-   Without Watchtower, run `docker compose pull && docker compose up -d` (or `docker compose up -d --pull always`)
-   whenever you want the update.
+1. **Release watcher** — [`yt-dlp release watcher`](.github/workflows/ytdlp-release.yml) runs hourly,
+   asks PyPI for the latest version and compares its release timestamp with the newest successful
+   image build. Only when the release is newer does it trigger the container build, pinned to that
+   exact version. No fixed weekly rebuilds, and nothing happens when yt-dlp has not changed.
+2. **Builds always install the newest yt-dlp.** `Dockerfile` runs `pip install --upgrade yt-dlp`
+   (the version is printed in the build log), so builds from a push or manual run also pick up the
+   latest extractors. Python and front-end tests run before anything is published.
+3. **You pull the image** with `docker compose pull && docker compose up -d` (or your own updater).
 
 Additional controls:
 
 - Run the workflow manually: **Actions → Publish container → Run workflow**.
 - Pin a specific version for a hotfix: same dialog, enter e.g. `2026.12.12` in `ytdlp_version`.
+- Watch the checks on the **Actions → yt-dlp release watcher** run; its summary shows the PyPI
+  version, whether a rebuild was needed, and whether one was already in flight.
 - The workflow also smoke-tests the freshly built image: it starts it, waits for `/api/health`,
   checks the UI assets are served, posts an invalid id (expects `400`) and prints the bundled
   yt-dlp version to the job log.
@@ -210,6 +216,7 @@ tests/           pytest + Deno tests
   "ok": true,
   "id": "dQw4w9WgXcQ",
   "elapsedMs": 7421,
+  "staggerMs": 0,
   "video": {
     "id": "dQw4w9WgXcQ",
     "title": "…",
@@ -233,20 +240,30 @@ tests/           pytest + Deno tests
 }
 ```
 
+`staggerMs` reports how long the request waited for its turn in the yt-dlp pacing queue.
 `summary.source` is one of `captions` (uploader subtitles), `auto` (YouTube auto captions),
 `description` (inferred) or `title` (inferred, no description). Errors return `{ "ok": false, "code": …, "error": … }`
 with `400` for a malformed id, `422` for unavailable videos, `502` for upstream failures and `503`
 when the API key is missing.
 
-`GET /api/health` returns `{ ok, model, ytdlp, mistralConfigured, authEnabled }`.
+`GET /api/health` returns `{ ok, model, ytdlp, mistralConfigured, authEnabled, ytdlpStagger }`.
 
 ## Notes and limits
 
 - **Quality follows the captions.** Auto captions garble names and numbers; the model is told not to
   invent details, but treat specifics with care. Cards whose summary came from a description are
   labelled so you know they are high level.
-- **YouTube rate limits.** The caption endpoint occasionally answers `429`. The server retries with a
-  different player client, then falls back to the description (badged as inferred).
+- **YouTube rate limits.** Lookups are spaced 1–10 s apart by default (see `YTDLP_STAGGER_*`); the
+  caption endpoint can still answer `429`, in which case the server retries with a different player
+  client and then falls back to the description (badged as inferred).
+- **“Requested format is not available”.** This raw yt-dlp error happened on videos that expose no
+  playable formats to the default client. The extractor now runs with `ignore_no_formats_error` and
+  retries with `web_embedded`, `android` and `ios` clients before reporting a clean *unavailable*
+  message, so metadata and captions still resolve. Update the image if you saw this on an older
+  build: `docker compose pull && docker compose up -d`.
+- **Pacing lengthens big lists.** With the default 1–10 s stagger, a 200-video paste takes roughly
+  15–20 minutes of wall-clock time (lookups are spaced, summaries overlap). Lower `YTDLP_STAGGER_MAX`
+  at your own risk if YouTube is happy with faster traffic.
 - **Bot checks.** If YouTube asks for sign-in verification, mount a `cookies.txt` from a signed-in
   browser session and set `YTDLP_COOKIES_FILE`. A residential IP (your home server) rarely hits this.
 - **Cost.** One Mistral call per new video, plus one retry if the model returns fewer than three

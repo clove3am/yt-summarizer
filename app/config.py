@@ -20,6 +20,16 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     mistral_api_key: str
@@ -32,6 +42,8 @@ class Settings:
     auth_password: str | None
     cookies_file: str | None
     proxy: str | None
+    ytdlp_stagger_min: float = 1.0
+    ytdlp_stagger_max: float = 10.0
     log_level: str = "info"
     port: int = 8080
 
@@ -46,6 +58,11 @@ def load_settings() -> Settings:
         # Fail soft: an unreadable cookie file should not stop the app from booting.
         cookies = None
 
+    stagger_min = min(120.0, max(0.0, _env_float("YTDLP_STAGGER_MIN", 1.0)))
+    stagger_max = min(300.0, max(0.0, _env_float("YTDLP_STAGGER_MAX", 10.0)))
+    if stagger_max < stagger_min:
+        stagger_min, stagger_max = stagger_max, stagger_min
+
     return Settings(
         mistral_api_key=os.environ.get("MISTRAL_API_KEY", "").strip(),
         mistral_model=os.environ.get("MISTRAL_MODEL", "").strip() or DEFAULT_MODEL,
@@ -57,6 +74,8 @@ def load_settings() -> Settings:
         auth_password=os.environ.get("APP_PASSWORD", "").strip() or None,
         cookies_file=cookies,
         proxy=os.environ.get("YTDLP_PROXY", "").strip() or None,
+        ytdlp_stagger_min=stagger_min,
+        ytdlp_stagger_max=stagger_max,
         log_level=os.environ.get("LOG_LEVEL", "info").strip() or "info",
         port=_env_int("PORT", 8080),
     )
