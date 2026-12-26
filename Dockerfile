@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ARG YTDLP_VERSION=""
 ARG APP_VERSION="dev"
