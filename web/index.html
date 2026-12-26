@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Watch Later Digest</title>
+    <meta
+      name="description"
+      content="Paste your YouTube Watch Later links and get a short, sponsor-free summary of every video."
+    />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="ambient" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" role="img" aria-hidden="true">
+            <rect x="1.5" y="6" width="29" height="20" rx="6" fill="url(#g)" />
+            <path d="M13 11.6v8.8l7.4-4.4z" fill="#0b0d12" />
+            <defs>
+              <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#ff7a5c" />
+                <stop offset="1" stop-color="#ff3d6e" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>Watch Later Digest</h1>
+          <p>Paste the queue. Read the gist. Watch what matters.</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span id="serverPill" class="pill pill-muted" title="Server status">Checking server…</span>
+        <div class="menu-wrap">
+          <button id="menuBtn" class="icon-btn" type="button" aria-label="More actions" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="12" cy="19" r="1.7" /></svg>
+          </button>
+          <div id="menu" class="menu" hidden>
+            <button type="button" data-action="resummarise">Summarise all again</button>
+            <button type="button" data-action="retry">Retry failed videos</button>
+            <div class="menu-sep" role="separator"></div>
+            <button type="button" data-action="clear" class="danger">Clear library</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section id="composer" class="composer">
+        <div class="composer-top">
+          <div>
+            <h2>Paste your Watch Later links</h2>
+            <p>
+              On YouTube open <strong>Watch Later</strong>, select all, copy, and drop it here.
+              Only video links are used — channel links, duplicates and junk are ignored.
+            </p>
+          </div>
+          <button id="composerToggle" class="btn tiny ghost" type="button" aria-expanded="true">
+            <span class="label">Hide</span>
+            <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          </button>
+        </div>
+
+        <div class="composer-body">
+          <label for="links" class="sr-only">Pasted YouTube links</label>
+          <textarea
+            id="links"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="https://www.youtube.com/watch?v=…&#10;https://youtu.be/…&#10;&#10;Drop a links .txt file here if you prefer."
+          ></textarea>
+          <div class="composer-bottom">
+            <span id="parseHint" class="hint">No videos detected yet</span>
+            <div class="composer-buttons">
+              <button id="clearBtn" class="btn ghost" type="button">Clear</button>
+              <button id="submitBtn" class="btn primary" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h11M12 6l6 6-6 6" /></svg>
+                Summarise
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="progressPanel" class="progress-panel" hidden>
+        <div class="progress-head">
+          <span id="progressLabel">Working…</span>
+          <button id="stopBtn" class="btn tiny ghost" type="button">Stop</button>
+        </div>
+        <div class="bar"><div id="progressBar" class="bar-fill"></div></div>
+      </section>
+
+      <section class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+          <input id="search" type="search" placeholder="Filter by title or channel" autocomplete="off" />
+        </div>
+        <div class="toolbar-right">
+          <label class="select-wrap">
+            <span>Sort</span>
+            <select id="sort">
+              <option value="paste">Paste order</option>
+              <option value="newest">Newest published</option>
+              <option value="title">Title A–Z</option>
+            </select>
+          </label>
+          <span id="countPill" class="pill pill-muted">Empty</span>
+        </div>
+      </section>
+
+      <section id="grid" class="grid" aria-live="polite" aria-busy="false"></section>
+
+      <section id="emptyState" class="empty">
+        <svg viewBox="0 0 96 72" aria-hidden="true">
+          <rect x="4" y="8" width="88" height="56" rx="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="5 6" />
+          <path d="M42 28v16l14-8z" fill="currentColor" />
+        </svg>
+        <h3>Nothing summarised yet</h3>
+        <p>Paste your Watch Later links above — the first run takes a few seconds per video.</p>
+      </section>
+    </main>
+
+    <footer>
+      <span>Summaries stay in this browser’s local storage. Nothing is stored on the server.</span>
+      <span id="footerMeta"></span>
+    </footer>
+
+    <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+
+    <script src="app.js" type="module"></script>
+  </body>
+</html>

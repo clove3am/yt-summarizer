@@ -1,0 +1,270 @@
+# Watch Later Digest
+
+Paste the links you copied from your YouTube **Watch Later** page and get a thumbnail, title and a
+3–5 bullet summary for every video — with the sponsor reads, VPN pitches and "use code" junk removed.
+
+Summaries are stored in **your browser's local storage**, so re-pasting an updated list only
+summarises what is new and drops anything you removed.
+
+![Publish container](https://github.com/clove3am/yt-summarizer/actions/workflows/docker.yml/badge.svg)
+
+## Features
+
+- **Paste-and-go** — drop the whole copied Watch Later page, a `.txt` file, or a list of links. Only
+  video links are extracted; channel links, duplicates and trailing `&list=…&index=…` noise are ignored.
+- **Server-side transcript + summary** — [yt-dlp](https://github.com/yt-dlp/yt-dlp) fetches metadata
+  and captions, [Mistral Small](https://mistral.ai/) writes the summary.
+- **Inferred summaries are labelled** — if a video has no usable captions, the description is used
+  instead and the card is badged *Inferred from description*.
+- **No ads in the summary** — the prompt explicitly drops sponsor segments, promo codes, affiliate
+  links, merch plugs and "like and subscribe" filler, and a second filter removes any leftovers.
+- **Local-first** — summaries never leave the browser; the server is stateless, holds no database
+  and keeps your API key private.
+- **Re-run friendly** — videos already in the library are reused without another API call; videos
+  no longer in the pasted list are removed.
+- **Home-server ready** — one small multi-arch container (amd64/arm64), health endpoint, optional
+  basic auth, and a weekly GitHub Action that republishes the image with the newest yt-dlp.
+
+## How it works
+
+```
+browser (localStorage)                 server (stateless)              upstream
+┌────────────────────┐   1 video id   ┌──────────────────────┐   yt-dlp   ┌──────────┐
+│ paste → extract ids │ ─────────────▶ │ metadata + captions  │ ─────────▶ │ YouTube  │
+│ merge / prune / save│ ◀───────────── │ Mistral Small summary│ ─────────▶ │ Mistral  │
+└────────────────────┘  card record   └──────────────────────┘            └──────────┘
+```
+
+1. The page extracts unique video ids from whatever you paste and keeps their order.
+2. Anything already in `localStorage` is rendered immediately — it is never re-summarised.
+3. New ids are sent to `POST /api/summarize` one at a time (3 in flight) so cards appear progressively.
+4. The server runs yt-dlp, picks the best English caption track (`json3` → `vtt` → `srv1`), then asks
+   Mistral for 3–5 bullets in JSON. If captions are unavailable it retries with another YouTube
+   player client, then falls back to the description.
+5. The finished card (metadata + summary + source + model + timestamp) is saved in the browser.
+6. Ids that are no longer in the pasted list are pruned from the library.
+
+## Quick start
+
+Requirements: Docker with Compose, and a Mistral API key from <https://console.mistral.ai/api-keys>.
+
+```bash
+git clone https://github.com/clove3am/yt-summarizer.git
+cd yt-summarizer
+cp .env.example .env        # then put your key in MISTRAL_API_KEY
+docker compose pull
+docker compose up -d
+```
+
+Open <http://localhost:8080>, paste your Watch Later list and press **Summarise**.
+
+The first video takes a few seconds (yt-dlp extraction + one Mistral call). Progress is shown at the
+top; the queue can be stopped at any time and resumed by pressing **Summarise** again.
+
+## Deploying on your home server
+
+The published image is `ghcr.io/clove3am/yt-summarizer:latest` for `linux/amd64` and `linux/arm64`
+(Raspberry Pi 4/5, most NAS boxes).
+
+```bash
+# on the server
+mkdir -p /opt/yt-summarizer && cd /opt/yt-summarizer
+curl -fsSLO https://raw.githubusercontent.com/clove3am/yt-summarizer/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/clove3am/yt-summarizer/main/.env.example
+cp .env.example .env        # add MISTRAL_API_KEY
+docker compose up -d
+```
+
+> The compose file expects `.env` in the same directory. Keep the container on a trusted LAN, or put
+> it behind your reverse proxy — see *Access control* below.
+
+### Auto-updates (Watchtower)
+
+The compose file includes an optional Watchtower service that is restricted by label to **only** this
+container, so it will never restart unrelated containers on your server:
+
+```bash
+docker compose --profile autoupdate up -d
+```
+
+Watchtower polls GHCR hourly. When a new image appears (weekly rebuild, new commit, or pinned yt-dlp
+release) it pulls it and restarts the app. Your summaries are in the browser, so restarts lose nothing.
+
+### Access control
+
+For anything reachable from outside your LAN, set both:
+
+```dotenv
+APP_USERNAME=me
+APP_PASSWORD=a-long-random-password
+```
+
+All routes then require HTTP Basic auth (the browser prompts automatically). `GET /api/health` stays
+open so container health checks keep working.
+
+A reverse proxy works out of the box, including under a sub-path like `https://home.example/yt/`, because
+the UI uses relative URLs. No CORS configuration is needed — the API is same-origin.
+
+### Private image (optional)
+
+If you make the repository/package private, log in with a PAT that has `read:packages`:
+
+```bash
+echo "$GHCR_PAT" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
+```
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MISTRAL_API_KEY` | *(required)* | Mistral API key. Server-side only. |
+| `MISTRAL_MODEL` | `mistral-small-latest` | Any Mistral chat model. |
+| `MISTRAL_API_BASE` | `https://api.mistral.ai/v1` | Point at a proxy or compatible gateway. |
+| `APP_PORT` | `8080` | Host port published by Compose. |
+| `APP_USERNAME` / `APP_PASSWORD` | *(unset)* | Enables HTTP Basic auth when both are set. |
+| `MAX_PARALLEL` | `3` | Concurrent video jobs inside the container. |
+| `MAX_TRANSCRIPT_CHARS` | `90000` | Transcripts longer than this are trimmed in the middle. |
+| `HTTP_TIMEOUT` | `45` | Mistral request timeout, seconds. |
+| `YTDLP_COOKIES_FILE` | *(unset)* | Path to a Netscape `cookies.txt` for age-restricted videos. |
+| `YTDLP_PROXY` | *(unset)* | Proxy for yt-dlp, e.g. `http://192.168.1.10:8080`. |
+| `LOG_LEVEL` | `info` | `debug` adds caption fetch detail. |
+| `TZ` | `Pacific/Auckland` | Container timezone. |
+
+Using cookies on a home server:
+
+```yaml
+services:
+  yt-summarizer:
+    volumes:
+      - ./cookies.txt:/data/cookies.txt:ro
+    environment:
+      YTDLP_COOKIES_FILE: /data/cookies.txt
+```
+
+## Keeping yt-dlp current
+
+yt-dlp ships extractor fixes constantly — a stale copy is the usual cause of "could not read the video".
+
+This repo handles it in two layers:
+
+1. **Image builds always install the newest yt-dlp.** `Dockerfile` runs `pip install --upgrade yt-dlp`
+   (the exact version is printed in the build log). The [`Publish container`](.github/workflows/docker.yml)
+   workflow rebuilds **weekly** (Mondays 03:23 UTC) and on every push/tag, and runs the Python and
+   front-end tests first.
+2. **The server pulls the new image automatically** if you enable the Watchtower profile above.
+   Without Watchtower, run `docker compose pull && docker compose up -d` (or `docker compose up -d --pull always`)
+   whenever you want the update.
+
+Additional controls:
+
+- Run the workflow manually: **Actions → Publish container → Run workflow**.
+- Pin a specific version for a hotfix: same dialog, enter e.g. `2026.12.12` in `ytdlp_version`.
+- The workflow also smoke-tests the freshly built image: it starts it, waits for `/api/health`,
+  checks the UI assets are served, posts an invalid id (expects `400`) and prints the bundled
+  yt-dlp version to the job log.
+
+## Development
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+MISTRAL_API_KEY=... .venv/bin/python -m app       # http://localhost:8080
+```
+
+No front-end build step: `web/` is served directly by FastAPI.
+
+Tests:
+
+```bash
+.venv/bin/python -m pytest -q        # backend: captions, prompt, API contract
+deno test --no-check tests/web       # front-end: link parsing, store normalisation, pruning
+```
+
+Layout:
+
+```
+app/
+  main.py        FastAPI routes, auth, static hosting
+  youtube.py     yt-dlp metadata + caption retrieval (with retries)
+  captions.py    caption track selection and json3/vtt/srv1 parsing
+  summarize.py   Mistral prompt, JSON validation, promo filtering
+  config.py      environment settings
+web/
+  index.html     single page UI
+  app.js         queue, local storage, rendering
+  lib.js         pure helpers (shared with tests)
+  styles.css
+tests/           pytest + Deno tests
+```
+
+### API
+
+`POST /api/summarize`
+
+```json
+{ "id": "dQw4w9WgXcQ" }
+```
+
+```json
+{
+  "ok": true,
+  "id": "dQw4w9WgXcQ",
+  "elapsedMs": 7421,
+  "video": {
+    "id": "dQw4w9WgXcQ",
+    "title": "…",
+    "channel": "…",
+    "channelUrl": "…",
+    "duration": 213,
+    "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "publishedAt": "2026-01-02",
+    "viewCount": 1234,
+    "summary": {
+      "bullets": ["…", "…", "…"],
+      "source": "auto",
+      "inferred": false,
+      "transcriptChars": 41234,
+      "truncated": false
+    },
+    "model": "mistral-small-latest",
+    "generatedAt": "2026-12-27T08:15:00+00:00"
+  }
+}
+```
+
+`summary.source` is one of `captions` (uploader subtitles), `auto` (YouTube auto captions),
+`description` (inferred) or `title` (inferred, no description). Errors return `{ "ok": false, "code": …, "error": … }`
+with `400` for a malformed id, `422` for unavailable videos, `502` for upstream failures and `503`
+when the API key is missing.
+
+`GET /api/health` returns `{ ok, model, ytdlp, mistralConfigured, authEnabled }`.
+
+## Notes and limits
+
+- **Quality follows the captions.** Auto captions garble names and numbers; the model is told not to
+  invent details, but treat specifics with care. Cards whose summary came from a description are
+  labelled so you know they are high level.
+- **YouTube rate limits.** The caption endpoint occasionally answers `429`. The server retries with a
+  different player client, then falls back to the description (badged as inferred).
+- **Bot checks.** If YouTube asks for sign-in verification, mount a `cookies.txt` from a signed-in
+  browser session and set `YTDLP_COOKIES_FILE`. A residential IP (your home server) rarely hits this.
+- **Cost.** One Mistral call per new video, plus one retry if the model returns fewer than three
+  bullets. `mistral-small-latest` keeps this cheap; re-pasting a list is free.
+- **Storage.** Summaries are per browser profile. Clearing site data removes them; there is no server
+  backup. Roughly 1–2 KB per video, comfortably inside the 5 MB `localStorage` budget for hundreds of
+  videos.
+- **Failures are per video.** A dead or region-blocked link renders an error card with its own **Try
+  again** button; the rest of the list is unaffected. Use the ⋮ menu for *Retry failed videos* or
+  *Summarise all again*.
+
+## Privacy
+
+- The Mistral key lives in the container environment and is never sent to the browser.
+- The server stores nothing: no database, no transcript cache, no logs of your library. Only request
+  metadata (video id, timings, summary source) appears in container logs.
+- Thumbnails are loaded from `i.ytimg.com`; everything else is same-origin.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,176 @@
+name: Publish container
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  schedule:
+    # Weekly rebuild so the image picks up new yt-dlp extractors and base-image
+    # security fixes even when the app code has not changed.
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      ytdlp_version:
+        description: "Pin a specific yt-dlp version (leave blank for newest)"
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  test:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  web:
+    name: Front-end logic tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Run tests
+        run: deno test --no-check tests/web
+
+  build:
+    name: Build and push image
+    runs-on: ubuntu-latest
+    needs: [test, web]
+    outputs:
+      image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ steps.vars.outputs.short_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute short SHA
+        id: vars
+        run: echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=yt-summarizer
+            org.opencontainers.image.description=Paste your YouTube Watch Later links and get short, sponsor-free summaries.
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            YTDLP_VERSION=${{ inputs.ytdlp_version }}
+            APP_VERSION=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  smoke:
+    name: Smoke test image
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build amd64 image locally
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          pull: true
+          load: true
+          tags: yt-summarizer:smoke
+          cache-from: type=gha
+
+      - name: Report bundled yt-dlp
+        run: docker run --rm yt-summarizer:smoke python -c "import yt_dlp; print('yt-dlp', yt_dlp.version.__version__)"
+
+      - name: Start container and wait for health
+        run: |
+          docker run -d --name smoke -p 8080:8080 \
+            -e MISTRAL_API_KEY=smoke-test-key \
+            -e APP_USERNAME= -e APP_PASSWORD= \
+            yt-summarizer:smoke
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health > /tmp/health.json; then
+              echo "Healthy after ${i}s"; cat /tmp/health.json; exit 0
+            fi
+            sleep 1
+          done
+          echo "Container did not become healthy"; docker logs smoke; exit 1
+
+      - name: Check the UI is served
+        run: |
+          curl -fsS http://127.0.0.1:8080/ | grep -q "Watch Later Digest"
+          curl -fsS http://127.0.0.1:8080/app.js | grep -q "parseVideoIds"
+          curl -fsS http://127.0.0.1:8080/styles.css | grep -q "composer"
+          echo "Static assets OK"
+
+      - name: Validate request handling
+        run: |
+          code=$(curl -s -o /tmp/bad.json -w '%{http_code}' -X POST http://127.0.0.1:8080/api/summarize \
+            -H 'Content-Type: application/json' -d '{"id":"nope"}')
+          test "$code" = "400" || { echo "expected 400, got $code"; cat /tmp/bad.json; exit 1; }
+          cat /tmp/bad.json
+
+      - name: Cleanup
+        if: always()
+        run: docker rm -f smoke || true

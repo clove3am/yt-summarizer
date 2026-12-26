@@ -1,0 +1,65 @@
+"""Runtime configuration, read from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_MODEL = "mistral-small-latest"
+DEFAULT_MISTRAL_BASE = "https://api.mistral.ai/v1"
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    mistral_api_key: str
+    mistral_model: str
+    mistral_base_url: str
+    max_transcript_chars: int
+    http_timeout: int
+    max_parallel: int
+    auth_user: str | None
+    auth_password: str | None
+    cookies_file: str | None
+    proxy: str | None
+    log_level: str = "info"
+    port: int = 8080
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.auth_user and self.auth_password)
+
+
+def load_settings() -> Settings:
+    cookies = os.environ.get("YTDLP_COOKIES_FILE", "").strip() or None
+    if cookies and not Path(cookies).is_file():
+        # Fail soft: an unreadable cookie file should not stop the app from booting.
+        cookies = None
+
+    return Settings(
+        mistral_api_key=os.environ.get("MISTRAL_API_KEY", "").strip(),
+        mistral_model=os.environ.get("MISTRAL_MODEL", "").strip() or DEFAULT_MODEL,
+        mistral_base_url=(os.environ.get("MISTRAL_API_BASE", "").strip() or DEFAULT_MISTRAL_BASE).rstrip("/"),
+        max_transcript_chars=max(2000, _env_int("MAX_TRANSCRIPT_CHARS", 90_000)),
+        http_timeout=max(5, _env_int("HTTP_TIMEOUT", 45)),
+        max_parallel=max(1, _env_int("MAX_PARALLEL", 3)),
+        auth_user=os.environ.get("APP_USERNAME", "").strip() or None,
+        auth_password=os.environ.get("APP_PASSWORD", "").strip() or None,
+        cookies_file=cookies,
+        proxy=os.environ.get("YTDLP_PROXY", "").strip() or None,
+        log_level=os.environ.get("LOG_LEVEL", "info").strip() or "info",
+        port=_env_int("PORT", 8080),
+    )
+
+
+settings = load_settings()
