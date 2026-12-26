@@ -6,7 +6,7 @@
  * Mistral for a short summary, and returns the finished card record.
  */
 
-import { keepOnly, normaliseStore, parseVideoIds } from "./lib.js";
+import { keepOnly, normaliseStore, orderAfterPaste, parseVideoIds } from "./lib.js";
 
 const STORAGE_KEY = "yt-summarizer/v1";
 const CONCURRENCY = 3;
@@ -30,18 +30,22 @@ const el = {
   serverPill: document.getElementById("serverPill"),
   menuBtn: document.getElementById("menuBtn"),
   menu: document.getElementById("menu"),
+  favFilter: document.getElementById("favFilter"),
   toasts: document.getElementById("toasts"),
   footerMeta: document.getElementById("footerMeta"),
 };
 
 const state = {
   videos: new Map(), // id -> card record (persisted)
-  order: [], // ids in paste order
+  order: [], // ids in paste order, then kept favourites
+  favourites: new Set(), // ids pinned across pastes (persisted)
+  pastedIds: [], // ids from the last paste (persisted)
   pending: new Set(),
   stopped: new Set(),
   errors: new Map(), // id -> message (not persisted)
   query: "",
   sort: "paste",
+  onlyFavourites: false,
   running: false,
   stopRequested: false,
   abort: null,
@@ -60,6 +64,7 @@ const icons = {
   alert:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4"/><circle cx="12" cy="17.4" r=".7" fill="currentColor"/></svg>',
   clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4l2.4 4.86 5.36.78-3.88 3.78.92 5.34L12 16.64l-4.8 2.52.92-5.34-3.88-3.78 5.36-.78z"/></svg>',
 };
 
 function toast(message, kind = "", ms = 4200) {
@@ -167,6 +172,8 @@ function saveStore() {
     version: 1,
     savedAt: new Date().toISOString(),
     order: state.order,
+    favourites: [...state.favourites],
+    pastedIds: state.pastedIds,
     videos: Object.fromEntries(state.videos),
   };
   try {
@@ -180,10 +187,36 @@ function saveStore() {
 }
 
 function applyList(ids) {
-  keepOnly(state.videos, ids);
-  keepOnly(state.errors, ids);
-  keepOnly(state.stopped, ids);
-  state.order = ids.slice();
+  const available = new Set([...state.videos.keys(), ...state.errors.keys()]);
+  // New paste first; favourites that left the list are appended and kept.
+  const nextOrder = orderAfterPaste(ids, state.order, state.favourites, available);
+
+  keepOnly(state.videos, nextOrder);
+  keepOnly(state.errors, nextOrder);
+  keepOnly(state.stopped, nextOrder);
+  keepOnly(state.favourites, nextOrder);
+
+  state.order = nextOrder;
+  state.pastedIds = ids.slice();
+  saveStore();
+  render();
+}
+
+function toggleFavourite(id) {
+  if (state.favourites.has(id)) {
+    state.favourites.delete(id);
+    // A favourite outside the current paste is only kept because it is starred.
+    if (!state.pastedIds.includes(id)) {
+      state.videos.delete(id);
+      state.errors.delete(id);
+      state.stopped.delete(id);
+      state.order = state.order.filter((other) => other !== id);
+    }
+    toast("Removed from favourites.");
+  } else {
+    state.favourites.add(id);
+    toast("Favourited — kept in your library until you unfavourite it.", "ok");
+  }
   saveStore();
   render();
 }
@@ -193,6 +226,7 @@ function applyList(ids) {
 function sortedVisibleIds() {
   const query = state.query.trim().toLowerCase();
   let ids = state.order.filter((id) => {
+    if (state.onlyFavourites && !state.favourites.has(id)) return false;
     if (!query) return true;
     const video = state.videos.get(id);
     if (!video) return true;
@@ -287,6 +321,7 @@ function createCard(video) {
   card.className = "card";
   card.dataset.id = video.id;
   if (state.pending.has(video.id)) card.classList.add("updating");
+  if (state.favourites.has(video.id)) card.classList.add("is-favourite");
 
   card.append(createThumb(video));
 
@@ -351,6 +386,24 @@ function createCard(video) {
   stamp.textContent = when ? `${model} · ${when}` : model;
   if (video.summary?.truncated) stamp.title = "The transcript was long; the middle was trimmed before summarising.";
   foot.append(stamp);
+
+  const isFavourite = state.favourites.has(video.id);
+  const star = document.createElement("button");
+  star.type = "button";
+  star.className = `icon-btn mini star${isFavourite ? " is-active" : ""}`;
+  star.innerHTML = icons.star;
+  star.title = isFavourite
+    ? "Remove from favourites (drops it from the library if it is not in your list)"
+    : "Favourite — keep this video in the library when you paste a new list";
+  star.setAttribute("aria-pressed", String(isFavourite));
+  star.setAttribute(
+    "aria-label",
+    isFavourite
+      ? `Remove “${video.title || video.id}” from favourites`
+      : `Favourite “${video.title || video.id}”`,
+  );
+  star.addEventListener("click", () => toggleFavourite(video.id));
+  foot.append(star);
 
   const retry = document.createElement("button");
   retry.type = "button";
@@ -485,13 +538,40 @@ function render() {
 
   el.grid.replaceChildren(fragment);
   updateCounts();
+  updateFavouriteFilter();
 
-  const isEmpty = state.order.length === 0;
+  const isEmpty = ids.length === 0;
   el.emptyState.hidden = !isEmpty;
   if (isEmpty) {
-    el.emptyState.querySelector("h3").textContent = "Nothing summarised yet";
-    el.emptyState.querySelector("p").textContent =
-      "Paste your Watch Later links above — the first run takes a few seconds per video.";
+    const heading = el.emptyState.querySelector("h3");
+    const copy = el.emptyState.querySelector("p");
+    if (!state.order.length) {
+      heading.textContent = "Nothing summarised yet";
+      copy.textContent =
+        "Paste your Watch Later links above — the first run takes a few seconds per video.";
+    } else if (state.onlyFavourites && !state.query.trim()) {
+      heading.textContent = "No favourites yet";
+      copy.textContent =
+        "Tap the star on a card to keep that video in your library when you paste a new list.";
+    } else if (state.onlyFavourites) {
+      heading.textContent = "No favourites match";
+      copy.textContent = `No favourited video matches “${state.query.trim()}”.`;
+    } else {
+      heading.textContent = "No matches";
+      copy.textContent = `No video matches “${state.query.trim()}”.`;
+    }
+  }
+}
+
+function updateFavouriteFilter() {
+  if (!el.favFilter) return;
+  const count = el.favFilter.querySelector(".chip-count");
+  el.favFilter.classList.toggle("is-active", state.onlyFavourites);
+  el.favFilter.setAttribute("aria-pressed", String(state.onlyFavourites));
+  el.favFilter.title = state.onlyFavourites ? "Show all videos" : "Show favourites only";
+  if (count) {
+    count.textContent = state.favourites.size ? String(state.favourites.size) : "";
+    count.hidden = state.favourites.size === 0;
   }
 }
 
@@ -679,10 +759,14 @@ function clearLibrary() {
     toast("The library is already empty.", "");
     return;
   }
-  const ok = window.confirm(`Remove all ${state.order.length} videos and their summaries from this browser?`);
+  const ok = window.confirm(
+    `Remove all ${state.order.length} videos (including favourites) and their summaries from this browser?`,
+  );
   if (!ok) return;
   state.videos.clear();
   state.order = [];
+  state.favourites.clear();
+  state.pastedIds = [];
   state.errors.clear();
   state.stopped.clear();
   state.pending.clear();
@@ -784,12 +868,21 @@ el.sort.addEventListener("change", () => {
   render();
 });
 
+if (el.favFilter) {
+  el.favFilter.addEventListener("click", () => {
+    state.onlyFavourites = !state.onlyFavourites;
+    render();
+  });
+}
+
 window.addEventListener("storage", (event) => {
   if (event.key !== STORAGE_KEY || state.running) return;
   const stored = loadStore();
   if (!stored) return;
   state.videos = stored.videos;
   state.order = stored.order;
+  state.favourites = stored.favourites;
+  state.pastedIds = stored.pastedIds;
   render();
 });
 
@@ -829,6 +922,8 @@ const stored = loadStore();
 if (stored) {
   state.videos = stored.videos;
   state.order = stored.order;
+  state.favourites = stored.favourites;
+  state.pastedIds = stored.pastedIds;
 }
 
 render();

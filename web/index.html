@@ -59,6 +59,7 @@
             <p>
               On YouTube open <strong>Watch Later</strong>, select all, copy, and drop it here.
               Only video links are used — channel links, duplicates and junk are ignored.
+              Star a card to keep that video in your library when you paste a new list.
             </p>
           </div>
           <button id="composerToggle" class="btn tiny ghost" type="button" aria-expanded="true">
@@ -97,9 +98,16 @@
       </section>
 
       <section class="toolbar">
-        <div class="search">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
-          <input id="search" type="search" placeholder="Filter by title or channel" autocomplete="off" />
+        <div class="toolbar-left">
+          <div class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+            <input id="search" type="search" placeholder="Filter by title or channel" autocomplete="off" />
+          </div>
+          <button id="favFilter" class="chip" type="button" aria-pressed="false" title="Show favourites only">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4l2.4 4.86 5.36.78-3.88 3.78.92 5.34L12 16.64l-4.8 2.52.92-5.34-3.88-3.78 5.36-.78z" /></svg>
+            <span>Favourites</span>
+            <span class="chip-count" hidden></span>
+          </button>
         </div>
         <div class="toolbar-right">
           <label class="select-wrap">

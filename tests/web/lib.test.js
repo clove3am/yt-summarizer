@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { keepOnly, normaliseStore, parseVideoIds } from "../../web/lib.js";
+import { keepOnly, normaliseStore, orderAfterPaste, parseVideoIds } from "../../web/lib.js";
 
 Deno.test("parses one link per line and ignores channel links", () => {
   const text = `https://accounts.youtube.com/RotateCookiesPage?origin=https://www.youtube.com&yt_pid=1
@@ -91,6 +91,72 @@ Deno.test("normaliseStore falls back to insertion order without an order list", 
   const result = normaliseStore({ videos: { aaaaaaaaaaa: record("aaaaaaaaaaa") } });
   assert.ok(result);
   assert.deepEqual(result.order, ["aaaaaaaaaaa"]);
+  assert.deepEqual(result.pastedIds, ["aaaaaaaaaaa"]);
+  assert.equal(result.favourites.size, 0);
+});
+
+Deno.test("normaliseStore restores favourites and the last pasted list", () => {
+  const data = {
+    videos: { aaaaaaaaaaa: record("aaaaaaaaaaa"), bbbbbbbbbbb: record("bbbbbbbbbbb") },
+    order: ["aaaaaaaaaaa", "bbbbbbbbbbb"],
+    favourites: ["bbbbbbbbbbb", "bbbbbbbbbbb", "missingxyz1"],
+    pastedIds: ["aaaaaaaaaaa", "aaaaaaaaaaa", "bad"],
+  };
+  const result = normaliseStore(data);
+  assert.ok(result);
+  assert.deepEqual([...result.favourites], ["bbbbbbbbbbb"]);
+  assert.deepEqual(result.pastedIds, ["aaaaaaaaaaa"]);
+});
+
+Deno.test("normaliseStore drops favourites that have no stored summary", () => {
+  const result = normaliseStore({
+    videos: { aaaaaaaaaaa: record("aaaaaaaaaaa") },
+    order: ["aaaaaaaaaaa"],
+    favourites: ["bbbbbbbbbbb"],
+  });
+  assert.ok(result);
+  assert.equal(result.favourites.size, 0);
+});
+
+Deno.test("orderAfterPaste prunes non-favourites and appends favourites", () => {
+  const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"];
+  const favourites = new Set(["bbbbbbbbbbb"]);
+  const available = new Set(previous);
+
+  assert.deepEqual(orderAfterPaste(["ccccccccccc"], previous, favourites, available), [
+    "ccccccccccc",
+    "bbbbbbbbbbb",
+  ]);
+});
+
+Deno.test("orderAfterPaste keeps a favourite in its paste position", () => {
+  const order = orderAfterPaste(
+    ["bbbbbbbbbbb", "aaaaaaaaaaa"],
+    ["aaaaaaaaaaa", "bbbbbbbbbbb"],
+    new Set(["bbbbbbbbbbb"]),
+    new Set(["aaaaaaaaaaa", "bbbbbbbbbbb"]),
+  );
+  assert.deepEqual(order, ["bbbbbbbbbbb", "aaaaaaaaaaa"]);
+});
+
+Deno.test("orderAfterPaste appends several favourites in their previous order", () => {
+  const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"];
+  const favourites = new Set(["ddddddddddd", "bbbbbbbbbbb"]);
+
+  assert.deepEqual(
+    orderAfterPaste(["ccccccccccc"], previous, favourites, new Set(previous)),
+    ["ccccccccccc", "bbbbbbbbbbb", "ddddddddddd"],
+  );
+});
+
+Deno.test("orderAfterPaste ignores favourites with no stored card", () => {
+  const order = orderAfterPaste(
+    ["aaaaaaaaaaa"],
+    ["aaaaaaaaaaa", "bbbbbbbbbbb"],
+    new Set(["bbbbbbbbbbb"]),
+    new Set(["aaaaaaaaaaa"]),
+  );
+  assert.deepEqual(order, ["aaaaaaaaaaa"]);
 });
 
 Deno.test("normaliseStore rejects junk", () => {

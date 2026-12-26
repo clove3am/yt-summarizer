@@ -49,7 +49,10 @@ body {
     radial-gradient(40rem 26rem at 50% 108%, rgba(61, 200, 140, 0.08), transparent 70%);
 }
 
-main, .topbar, footer { position: relative; z-index: 1; }
+main, footer { position: relative; z-index: 1; }
+
+/* Must sit above `main` so the ⋮ menu is not painted under the composer. */
+.topbar { position: relative; z-index: 30; }
 
 .sr-only {
   position: absolute;
@@ -350,9 +353,11 @@ textarea#links.dragover {
   flex-wrap: wrap;
 }
 
+.toolbar-left { display: flex; align-items: center; gap: 10px; flex: 1 1 420px; flex-wrap: wrap; }
+
 .search {
   position: relative;
-  flex: 1 1 260px;
+  flex: 1 1 220px;
   max-width: 420px;
 }
 .search svg {
@@ -383,6 +388,48 @@ textarea#links.dragover {
 }
 
 .toolbar-right { display: flex; align-items: center; gap: 10px; }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+  transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+.chip svg {
+  width: 15px; height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.chip:hover { border-color: var(--border-strong); color: var(--text-soft); }
+.chip.is-active {
+  color: #8a5b00;
+  border-color: rgba(190, 130, 10, 0.35);
+  background: #fff5e0;
+}
+.chip.is-active svg { fill: rgba(245, 181, 68, 0.5); stroke: #b07b00; }
+.chip-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(190, 130, 10, 0.15);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.chip-count[hidden] { display: none; }
 
 .select-wrap {
   display: inline-flex;
@@ -427,13 +474,19 @@ textarea#links.dragover {
   border-radius: var(--radius);
   background: var(--card);
   box-shadow: var(--shadow);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
 }
 .card:hover {
   background: var(--card-hover);
-  border-color: rgba(16, 24, 40, 0.14);
-  box-shadow: var(--shadow-lift);
-  transform: translateY(-1px);
+  border-color: rgba(16, 24, 40, 0.16);
+  box-shadow: 0 2px 4px rgba(16, 24, 40, 0.06), 0 32px 56px -30px rgba(16, 24, 40, 0.34);
+}
+.card.is-favourite {
+  border-color: rgba(190, 130, 10, 0.3);
+}
+.card.is-favourite:hover {
+  border-color: rgba(190, 130, 10, 0.45);
+  box-shadow: 0 2px 4px rgba(16, 24, 40, 0.06), 0 30px 52px -28px rgba(170, 115, 10, 0.28), var(--shadow-lift);
 }
 .card.updating { opacity: 0.72; }
 .card.updating:hover { opacity: 1; }
@@ -453,19 +506,10 @@ textarea#links.dragover {
   width: 100%; height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.35s ease, opacity 0.25s ease;
 }
-.thumb:hover img { transform: scale(1.035); }
-.thumb::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.45));
-  opacity: 0;
-  transition: opacity 0.25s ease;
-  pointer-events: none;
+.thumb:hover {
+  box-shadow: 0 6px 18px -8px rgba(16, 24, 40, 0.45);
 }
-.thumb:hover::after { opacity: 1; }
 
 .dur {
   position: absolute;
@@ -573,6 +617,10 @@ textarea#links.dragover {
 .card .icon-btn.mini { width: 28px; height: 28px; border-radius: 8px; border-color: transparent; background: transparent; box-shadow: none; }
 .card .icon-btn.mini svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .card .icon-btn.mini:hover { background: #f1f4f9; color: var(--text); }
+.card .icon-btn.mini.star { color: #9aa3b2; }
+.card .icon-btn.mini.star:hover { color: #c98900; }
+.card .icon-btn.mini.star.is-active { color: #c98900; }
+.card .icon-btn.mini.star.is-active svg { fill: rgba(245, 181, 68, 0.45); }
 
 /* ---------- states ---------- */
 .sk {
@@ -680,6 +728,7 @@ footer {
   .content { padding: 0 2px 2px; }
   .title { font-size: 0.98rem; }
   .toolbar { align-items: stretch; }
+  .toolbar-left { flex-basis: 100%; }
   .search { max-width: none; }
   .toolbar-right { justify-content: space-between; }
   .toasts { left: 16px; right: 16px; bottom: 16px; max-width: none; }

@@ -22,6 +22,8 @@ summarises what is new and drops anything you removed.
   and keeps your API key private.
 - **Re-run friendly** — videos already in the library are reused without another API call; videos
   no longer in the pasted list are removed.
+- **Favourites** — star a card and it stays in the library even when it drops out of your pasted
+  list; unfavourite it (or clear the library) to let it go. The ★ Favourites chip filters to them.
 - **Polite pacing** — yt-dlp lookups start 1–10 s apart (random, configurable) so a long list does not
   hammer YouTube; extractions and summaries still overlap.
 - **Home-server ready** — one small multi-arch container (amd64/arm64), health endpoint, optional
@@ -44,7 +46,8 @@ browser (localStorage)                 server (stateless)              upstream
    Mistral for 3–5 bullets in JSON. If captions are unavailable it retries with another YouTube
    player client, then falls back to the description.
 5. The finished card (metadata + summary + source + model + timestamp) is saved in the browser.
-6. Ids that are no longer in the pasted list are pruned from the library.
+6. Ids that are no longer in the pasted list are pruned from the library — except favourited ones,
+   which are appended and kept until you unfavourite them.
 
 ## Quick start
 
@@ -271,6 +274,9 @@ when the API key is missing.
 - **Storage.** Summaries are per browser profile. Clearing site data removes them; there is no server
   backup. Roughly 1–2 KB per video, comfortably inside the 5 MB `localStorage` budget for hundreds of
   videos.
+- **Favourites are local too.** The star, the kept-across-pastes list and the last pasted list all
+  live in `localStorage`. Unfavouriting a video that is not in your current paste removes it straight
+  away; *Clear library* removes everything, stars included.
 - **Failures are per video.** A dead or region-blocked link renders an error card with its own **Try
   again** button; the rest of the list is unaffected. Use the ⋮ menu for *Retry failed videos* or
   *Summarise all again*.

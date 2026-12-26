@@ -38,7 +38,7 @@ export function parseVideoIds(text) {
 /**
  * Validate a persisted library payload.
  * @param {unknown} data
- * @returns {{videos: Map<string, any>, order: string[]} | null}
+ * @returns {{videos: Map<string, any>, order: string[], favourites: Set<string>, pastedIds: string[]} | null}
  */
 export function normaliseStore(data) {
   if (
@@ -71,7 +71,67 @@ export function normaliseStore(data) {
       order.push(id);
     }
   }
-  return { videos, order };
+
+  // Favourites always have a stored summary, so anything else is stale.
+  const favourites = new Set();
+  if (Array.isArray(data.favourites)) {
+    for (const id of data.favourites) {
+      if (typeof id === "string" && videos.has(id)) favourites.add(id);
+    }
+  }
+
+  // The last pasted list decides whether unfavouriting should drop a video.
+  const pastedSource = Array.isArray(data.pastedIds) ? data.pastedIds : order;
+  const pastedIds = [];
+  for (const id of pastedSource) {
+    if (typeof id === "string" && VIDEO_ID_RE.test(id) && !pastedIds.includes(id)) {
+      pastedIds.push(id);
+    }
+  }
+
+  return { videos, order, favourites, pastedIds };
+}
+
+/**
+ * Work out the library order after a new paste.
+ *
+ * Videos from the paste come first in paste order. Favourites that are no
+ * longer in the paste are appended (in their previous order) so they stay in
+ * the library until unfavourited.
+ *
+ * @param {string[]} pastedIds
+ * @param {string[]} previousOrder
+ * @param {Set<string>} favourites
+ * @param {Set<string>} available ids that have a stored card
+ * @returns {string[]}
+ */
+export function orderAfterPaste(pastedIds, previousOrder, favourites, available) {
+  const seen = new Set();
+  const order = [];
+
+  for (const id of pastedIds) {
+    if (typeof id === "string" && !seen.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+
+  for (const id of previousOrder) {
+    if (!seen.has(id) && favourites.has(id) && available.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+
+  // Defensive: a favourite that is somehow missing from the previous order.
+  for (const id of favourites) {
+    if (!seen.has(id) && available.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+
+  return order;
 }
 
 /**
