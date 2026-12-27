@@ -615,6 +615,19 @@ textarea#links.dragover {
 .badge-transcript { color: #0b6b47; border-color: rgba(15, 123, 82, 0.22); background: #e9f8f1; }
 .badge-inferred { color: #8a5b00; border-color: rgba(190, 130, 10, 0.3); background: #fff5e0; }
 .badge-live { color: #3450b5; border-color: rgba(70, 100, 200, 0.25); background: #eef2ff; }
+.badge-dearrow { color: #4b3bb5; border-color: rgba(90, 70, 200, 0.26); background: #f1eeff; }
+
+.orig-title {
+  margin: -2px 0 0;
+  color: var(--faint);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 
 .stamp { color: #858fa1; font-size: 0.71rem; white-space: nowrap; }
 

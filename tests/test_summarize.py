@@ -55,6 +55,17 @@ def test_prompt_includes_material_and_no_sponsor_rule():
     assert "There is no transcript" not in prompt
 
 
+def test_prompt_includes_original_title_when_dearrow_renamed_it():
+    video = make_video()
+    video.title = "Crowd sourced title"
+    video.original_title = "CLICKBAIT!!! (you won't believe this)"
+    video.title_source = "dearrow"
+
+    prompt, _ = build_user_prompt(video, make_settings())
+    assert "Video: Crowd sourced title" in prompt
+    assert "Original YouTube title: CLICKBAIT!!! (you won't believe this)" in prompt
+
+
 def test_prompt_flags_inferred_material():
     video = make_video(source="description", text="A short description of a video about pumps.")
     prompt, _ = build_user_prompt(video, make_settings())

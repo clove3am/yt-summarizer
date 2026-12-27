@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import settings
+from .dearrow import apply_branding, fetch_branding
 from .stagger import StaggerGate
 from .summarize import SummaryError, summarise
 from .youtube import VideoError, fetch_video, now_iso, version_string
@@ -45,12 +46,17 @@ async def lifespan(_app: FastAPI):
     )
     if not settings.mistral_api_key:
         log.warning("MISTRAL_API_KEY is not set - summaries will fail until it is configured")
+    log.info(
+        "DeArrow %s%s",
+        "on" if settings.dearrow_enabled else "off",
+        f" ({settings.dearrow_base_url})" if settings.dearrow_enabled else "",
+    )
     yield
 
 
 app = FastAPI(
     title="YouTube Watch Later Digest",
-    version="1.3.0",
+    version="1.4.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -120,6 +126,7 @@ async def health() -> dict:
             "min": settings.ytdlp_stagger_min,
             "max": settings.ytdlp_stagger_max,
         },
+        "dearrowEnabled": settings.dearrow_enabled,
     }
 
 
@@ -137,6 +144,12 @@ async def summarize_endpoint(payload: SummarizeRequest):
         stagger_waited = await _stagger.wait()
         async with _ytdlp_sem:
             video = await asyncio.to_thread(fetch_video, video_id, settings)
+        try:
+            branding = await fetch_branding(video_id, settings)
+        except Exception:  # noqa: BLE001 - DeArrow must never break a summary
+            log.exception("DeArrow lookup crashed for %s", video_id)
+            branding = None
+        video = apply_branding(video, branding)
     except VideoError as exc:
         log.info("video %s failed: %s (%s)", video_id, exc.message, exc.code)
         status = 422 if exc.code in {"unavailable", "bad_id"} else 502
@@ -158,10 +171,12 @@ async def summarize_endpoint(payload: SummarizeRequest):
 
     elapsed_ms = int((time.perf_counter() - started) * 1000)
     log.info(
-        "summarised %s in %sms (source=%s, transcript_chars=%s, truncated=%s)",
+        "summarised %s in %sms (source=%s, title=%s, thumbnail=%s, transcript_chars=%s, truncated=%s)",
         video_id,
         elapsed_ms,
         summary.source,
+        video.title_source,
+        video.thumbnail_source,
         video.transcript.chars,
         truncated,
     )
@@ -176,10 +191,14 @@ async def summarize_endpoint(payload: SummarizeRequest):
         "video": {
             "id": video.id,
             "title": video.title,
+            "originalTitle": video.original_title,
+            "titleSource": video.title_source,
+            "titleVotes": video.title_votes,
             "channel": video.channel,
             "channelUrl": video.channel_url,
             "duration": video.duration,
             "thumbnail": video.thumbnail,
+            "thumbnailSource": video.thumbnail_source,
             "url": video.url,
             "publishedAt": video.published_at,
             "viewCount": video.view_count,

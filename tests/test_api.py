@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main as main_module
+from app.dearrow import Branding
 from app.summarize import Summary, SummaryError
 from app.youtube import Transcript, Video, VideoError
 
@@ -22,6 +23,16 @@ def make_video() -> Video:
         description="Description",
         transcript=Transcript(text="A transcript", source="auto", language="en", inferred=False),
     )
+
+
+@pytest.fixture(autouse=True)
+def no_dearrow(monkeypatch):
+    """Keep tests offline; individual tests can override this."""
+
+    async def none(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(main_module, "fetch_branding", none)
 
 
 @pytest.fixture()
@@ -47,6 +58,7 @@ def test_health(client):
     assert body["model"]
     assert body["ytdlp"]
     assert "mistralConfigured" in body
+    assert "dearrowEnabled" in body
     assert response.headers["cache-control"] == "no-store"
 
 
@@ -93,6 +105,40 @@ def test_successful_summary(client, configured, monkeypatch):
     assert video["summary"]["source"] == "auto"
     assert video["summary"]["inferred"] is False
     assert video["url"] == "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    assert video["titleSource"] == "youtube"
+    assert video["originalTitle"] is None
+    assert video["thumbnailSource"] == "youtube"
+
+
+def test_dearrow_branding_is_included_in_the_payload(client, configured, monkeypatch):
+    monkeypatch.setattr(main_module, "fetch_video", lambda *_: make_video())
+
+    async def crowd(*_args, **_kwargs):
+        return Branding(title="Crowd title", title_votes=6, thumbnail_time=4.2, thumbnail_votes=2)
+
+    monkeypatch.setattr(main_module, "fetch_branding", crowd)
+
+    async def fake_summarise(_video, _settings):
+        return (
+            Summary(
+                bullets=["One point.", "Two point.", "Three point."],
+                model="mistral-small-latest",
+                source="auto",
+                inferred=False,
+            ),
+            False,
+        )
+
+    monkeypatch.setattr(main_module, "summarise", fake_summarise)
+
+    body = client.post("/api/summarize", json={"id": "aaaaaaaaaaa"}).json()
+    video = body["video"]
+    assert video["title"] == "Crowd title"
+    assert video["originalTitle"] == "A test video"
+    assert video["titleSource"] == "dearrow"
+    assert video["titleVotes"] == 6
+    assert video["thumbnailSource"] == "dearrow"
+    assert "dearrow-thumb.ajay.app" in video["thumbnail"], video["thumbnail"]
 
 
 def test_unavailable_video_maps_to_422(client, configured, monkeypatch):

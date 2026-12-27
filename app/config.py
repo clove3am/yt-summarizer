@@ -30,6 +30,13 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     mistral_api_key: str
@@ -44,6 +51,10 @@ class Settings:
     proxy: str | None
     ytdlp_stagger_min: float = 1.0
     ytdlp_stagger_max: float = 10.0
+    dearrow_enabled: bool = True
+    dearrow_base_url: str = "https://sponsor.ajay.app"
+    dearrow_timeout: float = 5.0
+    dearrow_min_votes: int = 1
     log_level: str = "info"
     port: int = 8080
 
@@ -76,6 +87,10 @@ def load_settings() -> Settings:
         proxy=os.environ.get("YTDLP_PROXY", "").strip() or None,
         ytdlp_stagger_min=stagger_min,
         ytdlp_stagger_max=stagger_max,
+        dearrow_enabled=_env_bool("DEARROW_ENABLED", True),
+        dearrow_base_url=(os.environ.get("DEARROW_BASE_URL", "").strip() or "https://sponsor.ajay.app").rstrip("/"),
+        dearrow_timeout=min(20.0, max(1.0, _env_float("DEARROW_TIMEOUT", 5.0))),
+        dearrow_min_votes=min(100, max(0, _env_int("DEARROW_MIN_VOTES", 1))),
         log_level=os.environ.get("LOG_LEVEL", "info").strip() or "info",
         port=_env_int("PORT", 8080),
     )

@@ -107,8 +107,13 @@ def build_user_prompt(video: Video, settings: Settings) -> tuple[str, bool]:
             "actually support. Stay high level and do not guess at specifics.\n"
         )
 
+    original_note = (
+        f"Original YouTube title: {video.original_title}\n" if video.original_title else ""
+    )
+
     prompt = (
         f"Video: {video.title}\n"
+        f"{original_note}"
         f"Channel: {video.channel}\n"
         f"Length: {_format_duration(video.duration)}\n"
         f"Published: {video.published_at or 'unknown'}\n"

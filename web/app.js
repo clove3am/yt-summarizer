@@ -377,6 +377,9 @@ function createThumb(video) {
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   link.setAttribute("aria-label", `Open “${video.title || video.id}” on YouTube`);
+  if (video.thumbnailSource === "dearrow") {
+    link.title = "Thumbnail frame chosen by DeArrow contributors";
+  }
 
   const img = document.createElement("img");
   img.loading = "lazy";
@@ -442,6 +445,14 @@ function createCard(video) {
   }
   content.append(meta);
 
+  if (video.titleSource === "dearrow" && video.originalTitle) {
+    const original = document.createElement("p");
+    original.className = "orig-title";
+    original.textContent = `Original title: ${video.originalTitle}`;
+    original.title = video.originalTitle;
+    content.append(original);
+  }
+
   const bullets = document.createElement("ul");
   bullets.className = "bullets";
   const inferred = Boolean(video.summary?.inferred);
@@ -456,6 +467,16 @@ function createCard(video) {
   const foot = document.createElement("div");
   foot.className = "foot";
   foot.append(sourceBadge(video.summary || {}));
+  if (video.titleSource === "dearrow") {
+    const votes = Number(video.titleVotes) || 0;
+    foot.append(
+      makeBadge(
+        "dearrow",
+        "DeArrow title",
+        `Crowd-sourced title from DeArrow${votes ? ` (${votes} vote${votes === 1 ? "" : "s"})` : ""}. Original: ${video.originalTitle || "unknown"}`,
+      ),
+    );
+  }
   if (state.pending.has(video.id)) {
     const updating = makeBadge("updating", "Updating…");
     updating.classList.add("badge-live");
@@ -612,6 +633,9 @@ function updateFooter() {
     return;
   }
   const bits = [`Mistral ${state.health.model}`, `yt-dlp ${state.health.ytdlp}`];
+  if (typeof state.health.dearrowEnabled === "boolean") {
+    bits.push(`DeArrow ${state.health.dearrowEnabled ? "on" : "off"}`);
+  }
   el.footerMeta.textContent = bits.join(" · ");
 }
 
@@ -883,6 +907,7 @@ function exportLibrary() {
     const video = state.videos.get(id);
     const title = video.title || "Untitled video";
     lines.push(`${index + 1}. ${title}${state.favourites.has(id) ? " ★" : ""}`);
+    if (video.originalTitle) lines.push(`   Original title: ${video.originalTitle}`);
 
     const meta = [];
     if (video.channel) meta.push(video.channel);

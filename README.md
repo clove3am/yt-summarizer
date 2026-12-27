@@ -16,6 +16,9 @@ summarises what is new — pasting never deletes a summary you already have.
   and captions, [Mistral Small](https://mistral.ai/) writes the summary.
 - **Inferred summaries are labelled** — if a video has no usable captions, the description is used
   instead and the card is badged *Inferred from description*.
+- **DeArrow titles and thumbnails** — where the community has submitted a better title or thumbnail
+  frame on [DeArrow](https://dearrow.ajay.app), the card uses it and shows the original title; the
+  summariser is told both so the bullets stay accurate. DeArrow being down never blocks a summary.
 - **No ads in the summary** — the prompt explicitly drops sponsor segments, promo codes, affiliate
   links, merch plugs and "like and subscribe" filler, and a second filter removes any leftovers.
 - **Local-first** — summaries never leave the browser; the server is stateless, holds no database
@@ -37,7 +40,8 @@ summarises what is new — pasting never deletes a summary you already have.
 browser (localStorage)                 server (stateless)              upstream
 ┌────────────────────┐   1 video id   ┌──────────────────────┐   yt-dlp   ┌──────────┐
 │ paste → extract ids │ ─────────────▶ │ metadata + captions  │ ─────────▶ │ YouTube  │
-│ merge / prune / save│ ◀───────────── │ Mistral Small summary│ ─────────▶ │ Mistral  │
+│ merge / save        │ ◀───────────── │ DeArrow branding     │ ─────────▶ │ DeArrow  │
+│                     │                │ Mistral Small summary│ ─────────▶ │ Mistral  │
 └────────────────────┘  card record   └──────────────────────┘            └──────────┘
 ```
 
@@ -47,8 +51,10 @@ browser (localStorage)                 server (stateless)              upstream
 4. The server runs yt-dlp, picks the best English caption track (`json3` → `vtt` → `srv1`), then asks
    Mistral for 3–5 bullets in JSON. If captions are unavailable it retries with another YouTube
    player client, then falls back to the description.
-5. The finished card (metadata + summary + source + model + timestamp) is saved in the browser.
-6. The paste is merged into the library: new ids are added in paste order and every older summary
+5. DeArrow is queried for the same id. Locked titles/thumbnails win, then votes; if the community
+   prefers the original, YouTube's version stays. Failures or empty results are ignored silently.
+6. The finished card (metadata + summary + source + model + timestamp) is saved in the browser.
+7. The paste is merged into the library: new ids are added in paste order and every older summary
    stays (the paste's ids come first, then the rest). Deleting is always an explicit action.
 
 ## Quick start
@@ -133,6 +139,10 @@ echo "$GHCR_PAT" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
 | `HTTP_TIMEOUT` | `45` | Mistral request timeout, seconds. |
 | `YTDLP_STAGGER_MIN` | `1` | Minimum random pause between YouTube lookups, seconds. |
 | `YTDLP_STAGGER_MAX` | `10` | Maximum random pause between YouTube lookups. Set both to `0` to disable. |
+| `DEARROW_ENABLED` | `true` | Use DeArrow crowd-sourced titles/thumbnails when available. |
+| `DEARROW_BASE_URL` | `https://sponsor.ajay.app` | DeArrow API base; point at a mirror if you prefer. |
+| `DEARROW_TIMEOUT` | `5` | Seconds to wait for DeArrow before falling back to YouTube metadata. |
+| `DEARROW_MIN_VOTES` | `1` | Minimum votes for an unlocked title/thumbnail submission (locked ones always win). |
 | `YTDLP_COOKIES_FILE` | *(unset)* | Path to a Netscape `cookies.txt` for age-restricted videos. |
 | `YTDLP_PROXY` | *(unset)* | Proxy for yt-dlp, e.g. `http://192.168.1.10:8080`. |
 | `LOG_LEVEL` | `info` | `debug` adds caption fetch detail. |
@@ -225,10 +235,14 @@ tests/           pytest + Deno tests
   "video": {
     "id": "dQw4w9WgXcQ",
     "title": "…",
+    "originalTitle": "… (null when unchanged)",
+    "titleSource": "dearrow",
+    "titleVotes": 4,
     "channel": "…",
     "channelUrl": "…",
     "duration": 213,
-    "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+    "thumbnail": "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=dQw4w9WgXcQ&time=3.923",
+    "thumbnailSource": "dearrow",
     "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "publishedAt": "2026-01-02",
     "viewCount": 1234,
@@ -251,7 +265,10 @@ tests/           pytest + Deno tests
 with `400` for a malformed id, `422` for unavailable videos, `502` for upstream failures and `503`
 when the API key is missing.
 
-`GET /api/health` returns `{ ok, model, ytdlp, mistralConfigured, authEnabled, ytdlpStagger }`.
+`titleSource`/`thumbnailSource` are `dearrow` or `youtube`; `originalTitle` holds the YouTube title
+when DeArrow renamed the card.
+
+`GET /api/health` returns `{ ok, model, ytdlp, mistralConfigured, authEnabled, ytdlpStagger, dearrowEnabled }`.
 
 ## Notes and limits
 
@@ -280,7 +297,11 @@ when the API key is missing.
   *Delete all summaries* (⋮ menu) removes everything, stars included; deleting one card offers an
   **Undo** for a few seconds.
 - **Exports are plain text.** The file is named `yt-summaries-YYYY-MM-DD.txt` and lists each video's
-  title, channel, publish date, length, URL, summary source and bullets, with ★ on favourites.
+  title, original title (when DeArrow renamed it), channel, publish date, length, URL, summary source
+  and bullets, with ★ on favourites.
+- **DeArrow is optional and best-effort.** Titles/thumbnails are used only when submissions exist and
+  pass the vote threshold; cards are badged *DeArrow title* and keep the original title visible.
+  Set `DEARROW_ENABLED=false` to stay entirely on YouTube metadata.
 - **Failures are per video.** A dead or region-blocked link renders an error card with its own **Try
   again** button; the rest of the list is unaffected. Use the ⋮ menu for *Retry failed videos* or
   *Summarise all again*.
@@ -290,7 +311,9 @@ when the API key is missing.
 - The Mistral key lives in the container environment and is never sent to the browser.
 - The server stores nothing: no database, no transcript cache, no logs of your library. Only request
   metadata (video id, timings, summary source) appears in container logs.
-- Thumbnails are loaded from `i.ytimg.com`; everything else is same-origin.
+- Thumbnails come from `i.ytimg.com` and, when DeArrow supplies one, `dearrow-thumb.ajay.app`.
+- DeArrow lookups send only the public video id to `sponsor.ajay.app` (or your `DEARROW_BASE_URL`);
+  disable them with `DEARROW_ENABLED=false`. Everything else is same-origin.
 
 ## License
 

@@ -89,6 +89,12 @@ class Video:
     description: str
     transcript: Transcript
     view_count: int | None = None
+    # Filled in by DeArrow when the community has better titles/thumbnails.
+    title_source: str = "youtube"
+    original_title: str | None = None
+    title_votes: int = 0
+    thumbnail_source: str = "youtube"
+    thumbnail_votes: int = 0
 
 
 class _CollectingLogger:
