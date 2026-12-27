@@ -50,7 +50,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="YouTube Watch Later Digest",
-    version="1.2.0",
+    version="1.3.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,

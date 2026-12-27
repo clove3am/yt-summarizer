@@ -6,7 +6,7 @@
  * Mistral for a short summary, and returns the finished card record.
  */
 
-import { keepOnly, normaliseStore, orderAfterPaste, parseVideoIds } from "./lib.js";
+import { mergeOrder, normaliseStore, parseVideoIds } from "./lib.js";
 
 const STORAGE_KEY = "yt-summarizer/v1";
 const CONCURRENCY = 3;
@@ -37,9 +37,8 @@ const el = {
 
 const state = {
   videos: new Map(), // id -> card record (persisted)
-  order: [], // ids in paste order, then kept favourites
-  favourites: new Set(), // ids pinned across pastes (persisted)
-  pastedIds: [], // ids from the last paste (persisted)
+  order: [], // library order: latest paste first, older summaries after
+  favourites: new Set(), // starred ids, used for filtering (persisted)
   pending: new Set(),
   stopped: new Set(),
   errors: new Map(), // id -> message (not persisted)
@@ -65,19 +64,41 @@ const icons = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4"/><circle cx="12" cy="17.4" r=".7" fill="currentColor"/></svg>',
   clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.4l2.4 4.86 5.36.78-3.88 3.78.92 5.34L12 16.64l-4.8 2.52.92-5.34-3.88-3.78 5.36-.78z"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4h-8A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15"/></svg>',
+  trash:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4.8h6V7"/><path d="M6.5 7l.9 12.2h9.2L17.5 7"/><path d="M10 11v4M14 11v4"/></svg>',
 };
 
-function toast(message, kind = "", ms = 4200) {
+function toast(message, kind = "", ms = 4200, action = null) {
   if (!el.toasts) return;
   const node = document.createElement("div");
   node.className = `toast ${kind}`.trim();
-  node.textContent = message;
-  el.toasts.append(node);
+  const text = document.createElement("span");
+  text.className = "toast-text";
+  text.textContent = message;
+  node.append(text);
+
+  let timer = null;
   const remove = () => {
+    clearTimeout(timer);
     node.classList.add("leaving");
     setTimeout(() => node.remove(), 220);
   };
-  setTimeout(remove, ms);
+
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "toast-action";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      remove();
+      action.onClick?.();
+    });
+    node.append(button);
+  }
+
+  el.toasts.append(node);
+  timer = setTimeout(remove, ms);
 }
 
 function formatDuration(seconds) {
@@ -135,6 +156,55 @@ function safeThumbnail(value, id) {
   }
 }
 
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to the legacy path (http://home-server has no async clipboard).
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.top = "-1000px";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+async function copyVideoUrl(video) {
+  const ok = await copyText(safeWatchUrl(video.url, video.id));
+  if (ok) {
+    toast("Video URL copied.", "ok", 2500);
+  } else {
+    toast("Couldn't copy the URL — open the video and copy it from the address bar.", "error", 6000);
+  }
+}
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 /* ------------------------------------------------------------------ links */
 
 function updateHint() {
@@ -173,7 +243,6 @@ function saveStore() {
     savedAt: new Date().toISOString(),
     order: state.order,
     favourites: [...state.favourites],
-    pastedIds: state.pastedIds,
     videos: Object.fromEntries(state.videos),
   };
   try {
@@ -187,17 +256,8 @@ function saveStore() {
 }
 
 function applyList(ids) {
-  const available = new Set([...state.videos.keys(), ...state.errors.keys()]);
-  // New paste first; favourites that left the list are appended and kept.
-  const nextOrder = orderAfterPaste(ids, state.order, state.favourites, available);
-
-  keepOnly(state.videos, nextOrder);
-  keepOnly(state.errors, nextOrder);
-  keepOnly(state.stopped, nextOrder);
-  keepOnly(state.favourites, nextOrder);
-
-  state.order = nextOrder;
-  state.pastedIds = ids.slice();
+  // Pasting is additive: new videos join the library, nothing is removed.
+  state.order = mergeOrder(ids, state.order);
   saveStore();
   render();
 }
@@ -205,20 +265,43 @@ function applyList(ids) {
 function toggleFavourite(id) {
   if (state.favourites.has(id)) {
     state.favourites.delete(id);
-    // A favourite outside the current paste is only kept because it is starred.
-    if (!state.pastedIds.includes(id)) {
-      state.videos.delete(id);
-      state.errors.delete(id);
-      state.stopped.delete(id);
-      state.order = state.order.filter((other) => other !== id);
-    }
     toast("Removed from favourites.");
   } else {
     state.favourites.add(id);
-    toast("Favourited — kept in your library until you unfavourite it.", "ok");
+    toast("Added to favourites.", "ok");
   }
   saveStore();
   render();
+}
+
+function deleteVideo(id) {
+  const record = state.videos.get(id);
+  const index = state.order.indexOf(id);
+  if (!record && index === -1) return;
+
+  const wasFavourite = state.favourites.has(id);
+  state.videos.delete(id);
+  state.errors.delete(id);
+  state.stopped.delete(id);
+  state.favourites.delete(id);
+  state.pending.delete(id);
+  state.order = state.order.filter((other) => other !== id);
+  saveStore();
+  render();
+
+  const label = record?.title ? `“${record.title}”` : "the video";
+  toast(`Deleted ${label}.`, "", 8000, {
+    label: "Undo",
+    onClick: () => {
+      if (record) state.videos.set(id, record);
+      if (wasFavourite) state.favourites.add(id);
+      const at = index < 0 ? state.order.length : Math.min(index, state.order.length);
+      state.order.splice(at, 0, id);
+      saveStore();
+      render();
+      toast("Restored.", "ok");
+    },
+  });
 }
 
 /* ----------------------------------------------------------------- render */
@@ -263,25 +346,28 @@ function makeBadge(kind, label, title) {
   return badge;
 }
 
+const SOURCE_LABELS = {
+  captions: "Transcript",
+  auto: "Auto captions",
+  description: "Inferred from description",
+  title: "Title only",
+};
+
+const SOURCE_TOOLTIPS = {
+  captions: "Summarised from the video's captions.",
+  auto: "Summarised from YouTube's auto-generated captions.",
+  description: "No transcript was available, so this summary is based on the video description.",
+  title: "No transcript or description was available, so this is based on the title alone.",
+};
+
+function sourceLabel(summary) {
+  return SOURCE_LABELS[summary?.source] || SOURCE_LABELS.title;
+}
+
 function sourceBadge(summary) {
-  switch (summary.source) {
-    case "captions":
-      return makeBadge("transcript", "Transcript", "Summarised from the video's captions.");
-    case "auto":
-      return makeBadge("transcript", "Auto captions", "Summarised from YouTube's auto-generated captions.");
-    case "description":
-      return makeBadge(
-        "inferred",
-        "Inferred from description",
-        "No transcript was available, so this summary is based on the video description.",
-      );
-    default:
-      return makeBadge(
-        "inferred",
-        "Title only",
-        "No transcript or description was available, so this is based on the title alone.",
-      );
-  }
+  const source = summary?.source;
+  const kind = source === "captions" || source === "auto" ? "transcript" : "inferred";
+  return makeBadge(kind, sourceLabel(summary), SOURCE_TOOLTIPS[source]);
 }
 
 function createThumb(video) {
@@ -393,8 +479,8 @@ function createCard(video) {
   star.className = `icon-btn mini star${isFavourite ? " is-active" : ""}`;
   star.innerHTML = icons.star;
   star.title = isFavourite
-    ? "Remove from favourites (drops it from the library if it is not in your list)"
-    : "Favourite — keep this video in the library when you paste a new list";
+    ? "Remove from favourites"
+    : "Favourite this video (find it again with the ★ Favourites chip)";
   star.setAttribute("aria-pressed", String(isFavourite));
   star.setAttribute(
     "aria-label",
@@ -405,6 +491,15 @@ function createCard(video) {
   star.addEventListener("click", () => toggleFavourite(video.id));
   foot.append(star);
 
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "icon-btn mini";
+  copy.innerHTML = icons.copy;
+  copy.title = "Copy video URL";
+  copy.setAttribute("aria-label", `Copy the YouTube URL for “${video.title || video.id}”`);
+  copy.addEventListener("click", () => copyVideoUrl(video));
+  foot.append(copy);
+
   const retry = document.createElement("button");
   retry.type = "button";
   retry.className = "icon-btn mini";
@@ -413,6 +508,15 @@ function createCard(video) {
   retry.setAttribute("aria-label", `Summarise “${video.title || video.id}” again`);
   retry.addEventListener("click", () => runQueue([video.id], { force: true }));
   foot.append(retry);
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "icon-btn mini danger";
+  remove.innerHTML = icons.trash;
+  remove.title = "Delete this summary";
+  remove.setAttribute("aria-label", `Delete the summary for “${video.title || video.id}”`);
+  remove.addEventListener("click", () => deleteVideo(video.id));
+  foot.append(remove);
 
   content.append(foot);
   card.append(content);
@@ -551,8 +655,7 @@ function render() {
         "Paste your Watch Later links above — the first run takes a few seconds per video.";
     } else if (state.onlyFavourites && !state.query.trim()) {
       heading.textContent = "No favourites yet";
-      copy.textContent =
-        "Tap the star on a card to keep that video in your library when you paste a new list.";
+      copy.textContent = "Tap the star on a card to mark it, then use this chip to see only those.";
     } else if (state.onlyFavourites) {
       heading.textContent = "No favourites match";
       copy.textContent = `No favourited video matches “${state.query.trim()}”.`;
@@ -649,6 +752,8 @@ async function runQueue(ids, { force = false } = {}) {
       if (!id) return;
       try {
         const record = await fetchSummary(id, state.abort.signal);
+        // The card may have been deleted while the request was in flight.
+        if (!state.order.includes(id)) continue;
         state.videos.set(id, record);
         state.errors.delete(id);
         state.stopped.delete(id);
@@ -754,6 +859,47 @@ function resummariseAll() {
   runQueue(state.order, { force: true });
 }
 
+function filenameDate(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function exportLibrary() {
+  const ids = state.order.filter((id) => state.videos.has(id));
+  if (!ids.length) {
+    toast("Nothing to export yet.", "");
+    return;
+  }
+
+  const exportedAt = new Date();
+  const lines = [
+    "Watch Later Digest",
+    `Exported ${exportedAt.toLocaleString()}`,
+    `${ids.length} summar${ids.length === 1 ? "y" : "ies"}`,
+    "",
+  ];
+
+  ids.forEach((id, index) => {
+    const video = state.videos.get(id);
+    const title = video.title || "Untitled video";
+    lines.push(`${index + 1}. ${title}${state.favourites.has(id) ? " ★" : ""}`);
+
+    const meta = [];
+    if (video.channel) meta.push(video.channel);
+    if (video.publishedAt) meta.push(`published ${video.publishedAt}`);
+    if (video.duration) meta.push(formatDuration(video.duration));
+    if (meta.length) lines.push(`   ${meta.join(" · ")}`);
+
+    lines.push(`   ${safeWatchUrl(video.url, id)}`);
+    lines.push(`   ${sourceLabel(video.summary)}`);
+    for (const bullet of video.summary?.bullets || []) lines.push(`   • ${bullet}`);
+    lines.push("");
+  });
+
+  downloadText(`yt-summaries-${filenameDate(exportedAt)}.txt`, lines.join("\n"));
+  toast(`Exported ${ids.length} summar${ids.length === 1 ? "y" : "ies"}.`, "ok");
+}
+
 function clearLibrary() {
   if (!state.order.length) {
     toast("The library is already empty.", "");
@@ -766,7 +912,6 @@ function clearLibrary() {
   state.videos.clear();
   state.order = [];
   state.favourites.clear();
-  state.pastedIds = [];
   state.errors.clear();
   state.stopped.clear();
   state.pending.clear();
@@ -797,6 +942,7 @@ el.menu.addEventListener("click", (event) => {
   const action = button.dataset.action;
   if (action === "resummarise") resummariseAll();
   if (action === "retry") retryFailed();
+  if (action === "export") exportLibrary();
   if (action === "clear") clearLibrary();
 });
 
@@ -882,7 +1028,6 @@ window.addEventListener("storage", (event) => {
   state.videos = stored.videos;
   state.order = stored.order;
   state.favourites = stored.favourites;
-  state.pastedIds = stored.pastedIds;
   render();
 });
 
@@ -923,7 +1068,6 @@ if (stored) {
   state.videos = stored.videos;
   state.order = stored.order;
   state.favourites = stored.favourites;
-  state.pastedIds = stored.pastedIds;
 }
 
 render();

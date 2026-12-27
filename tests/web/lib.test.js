@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { keepOnly, normaliseStore, orderAfterPaste, parseVideoIds } from "../../web/lib.js";
+import { mergeOrder, normaliseStore, parseVideoIds } from "../../web/lib.js";
 
 Deno.test("parses one link per line and ignores channel links", () => {
   const text = `https://accounts.youtube.com/RotateCookiesPage?origin=https://www.youtube.com&yt_pid=1
@@ -91,21 +91,24 @@ Deno.test("normaliseStore falls back to insertion order without an order list", 
   const result = normaliseStore({ videos: { aaaaaaaaaaa: record("aaaaaaaaaaa") } });
   assert.ok(result);
   assert.deepEqual(result.order, ["aaaaaaaaaaa"]);
-  assert.deepEqual(result.pastedIds, ["aaaaaaaaaaa"]);
   assert.equal(result.favourites.size, 0);
 });
 
-Deno.test("normaliseStore restores favourites and the last pasted list", () => {
+Deno.test("normaliseStore upgrades legacy payloads without losing summaries", () => {
+  // Older builds stored `pastedIds`; it must be ignored, not required.
   const data = {
-    videos: { aaaaaaaaaaa: record("aaaaaaaaaaa"), bbbbbbbbbbb: record("bbbbbbbbbbb") },
+    version: 1,
     order: ["aaaaaaaaaaa", "bbbbbbbbbbb"],
     favourites: ["bbbbbbbbbbb", "bbbbbbbbbbb", "missingxyz1"],
     pastedIds: ["aaaaaaaaaaa", "aaaaaaaaaaa", "bad"],
+    videos: { aaaaaaaaaaa: record("aaaaaaaaaaa"), bbbbbbbbbbb: record("bbbbbbbbbbb") },
   };
   const result = normaliseStore(data);
   assert.ok(result);
+  assert.deepEqual([...result.videos.keys()], ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
+  assert.deepEqual(result.order, ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
   assert.deepEqual([...result.favourites], ["bbbbbbbbbbb"]);
-  assert.deepEqual(result.pastedIds, ["aaaaaaaaaaa"]);
+  assert.equal("pastedIds" in result, false);
 });
 
 Deno.test("normaliseStore drops favourites that have no stored summary", () => {
@@ -118,62 +121,33 @@ Deno.test("normaliseStore drops favourites that have no stored summary", () => {
   assert.equal(result.favourites.size, 0);
 });
 
-Deno.test("orderAfterPaste prunes non-favourites and appends favourites", () => {
+Deno.test("mergeOrder keeps every existing summary when paste is a subset", () => {
   const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"];
-  const favourites = new Set(["bbbbbbbbbbb"]);
-  const available = new Set(previous);
 
-  assert.deepEqual(orderAfterPaste(["ccccccccccc"], previous, favourites, available), [
-    "ccccccccccc",
-    "bbbbbbbbbbb",
-  ]);
+  assert.deepEqual(mergeOrder(["ccccccccccc"], previous), ["ccccccccccc", "aaaaaaaaaaa", "bbbbbbbbbbb"]);
 });
 
-Deno.test("orderAfterPaste keeps a favourite in its paste position", () => {
-  const order = orderAfterPaste(
-    ["bbbbbbbbbbb", "aaaaaaaaaaa"],
-    ["aaaaaaaaaaa", "bbbbbbbbbbb"],
-    new Set(["bbbbbbbbbbb"]),
-    new Set(["aaaaaaaaaaa", "bbbbbbbbbbb"]),
-  );
-  assert.deepEqual(order, ["bbbbbbbbbbb", "aaaaaaaaaaa"]);
-});
-
-Deno.test("orderAfterPaste appends several favourites in their previous order", () => {
-  const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"];
-  const favourites = new Set(["ddddddddddd", "bbbbbbbbbbb"]);
-
+Deno.test("mergeOrder appends brand-new videos and dedupes", () => {
+  const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb"];
   assert.deepEqual(
-    orderAfterPaste(["ccccccccccc"], previous, favourites, new Set(previous)),
-    ["ccccccccccc", "bbbbbbbbbbb", "ddddddddddd"],
+    mergeOrder(["aaaaaaaaaaa", "ccccccccccc", "ccccccccccc"], previous),
+    ["aaaaaaaaaaa", "ccccccccccc", "bbbbbbbbbbb"],
   );
 });
 
-Deno.test("orderAfterPaste ignores favourites with no stored card", () => {
-  const order = orderAfterPaste(
-    ["aaaaaaaaaaa"],
-    ["aaaaaaaaaaa", "bbbbbbbbbbb"],
-    new Set(["bbbbbbbbbbb"]),
-    new Set(["aaaaaaaaaaa"]),
-  );
-  assert.deepEqual(order, ["aaaaaaaaaaa"]);
+Deno.test("mergeOrder with an empty paste leaves the library untouched", () => {
+  const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb"];
+  assert.deepEqual(mergeOrder([], previous), previous);
+});
+
+Deno.test("mergeOrder keeps videos that were deleted from the pasted list", () => {
+  const previous = ["aaaaaaaaaaa", "bbbbbbbbbbb"];
+  // A full re-paste that no longer contains the first id.
+  assert.deepEqual(mergeOrder(["bbbbbbbbbbb"], previous), ["bbbbbbbbbbb", "aaaaaaaaaaa"]);
 });
 
 Deno.test("normaliseStore rejects junk", () => {
   assert.equal(normaliseStore(null), null);
   assert.equal(normaliseStore({}), null);
   assert.equal(normaliseStore({ videos: [] }), null);
-});
-
-Deno.test("keepOnly prunes maps and sets (new paste removes missing videos)", () => {
-  const videos = new Map([
-    ["aaaaaaaaaaa", record("aaaaaaaaaaa")],
-    ["bbbbbbbbbbb", record("bbbbbbbbbbb")],
-  ]);
-  keepOnly(videos, ["bbbbbbbbbbb", "ccccccccccc"]);
-  assert.deepEqual([...videos.keys()], ["bbbbbbbbbbb"]);
-
-  const errors = new Map([["aaaaaaaaaaa", "boom"]]);
-  keepOnly(errors, ["bbbbbbbbbbb"]);
-  assert.equal(errors.size, 0);
 });

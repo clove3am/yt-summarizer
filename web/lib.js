@@ -38,7 +38,7 @@ export function parseVideoIds(text) {
 /**
  * Validate a persisted library payload.
  * @param {unknown} data
- * @returns {{videos: Map<string, any>, order: string[], favourites: Set<string>, pastedIds: string[]} | null}
+ * @returns {{videos: Map<string, any>, order: string[], favourites: Set<string>} | null}
  */
 export function normaliseStore(data) {
   if (
@@ -72,7 +72,7 @@ export function normaliseStore(data) {
     }
   }
 
-  // Favourites always have a stored summary, so anything else is stale.
+  // Favourites are a pin/filter marker and always have a stored summary.
   const favourites = new Set();
   if (Array.isArray(data.favourites)) {
     for (const id of data.favourites) {
@@ -80,71 +80,36 @@ export function normaliseStore(data) {
     }
   }
 
-  // The last pasted list decides whether unfavouriting should drop a video.
-  const pastedSource = Array.isArray(data.pastedIds) ? data.pastedIds : order;
-  const pastedIds = [];
-  for (const id of pastedSource) {
-    if (typeof id === "string" && VIDEO_ID_RE.test(id) && !pastedIds.includes(id)) {
-      pastedIds.push(id);
-    }
-  }
-
-  return { videos, order, favourites, pastedIds };
+  return { videos, order, favourites };
 }
 
 /**
- * Work out the library order after a new paste.
+ * Merge a freshly pasted list into the existing library order.
  *
- * Videos from the paste come first in paste order. Favourites that are no
- * longer in the paste are appended (in their previous order) so they stay in
- * the library until unfavourited.
+ * Pasted ids come first (in paste order), then every previously stored id that
+ * is not in the paste. Nothing is ever dropped: only an explicit delete or
+ * "Delete all summaries" removes a video.
  *
  * @param {string[]} pastedIds
  * @param {string[]} previousOrder
- * @param {Set<string>} favourites
- * @param {Set<string>} available ids that have a stored card
  * @returns {string[]}
  */
-export function orderAfterPaste(pastedIds, previousOrder, favourites, available) {
+export function mergeOrder(pastedIds, previousOrder) {
   const seen = new Set();
   const order = [];
 
   for (const id of pastedIds) {
-    if (typeof id === "string" && !seen.has(id)) {
+    if (typeof id === "string" && id && !seen.has(id)) {
       seen.add(id);
       order.push(id);
     }
   }
-
   for (const id of previousOrder) {
-    if (!seen.has(id) && favourites.has(id) && available.has(id)) {
-      seen.add(id);
-      order.push(id);
-    }
-  }
-
-  // Defensive: a favourite that is somehow missing from the previous order.
-  for (const id of favourites) {
-    if (!seen.has(id) && available.has(id)) {
+    if (typeof id === "string" && id && !seen.has(id)) {
       seen.add(id);
       order.push(id);
     }
   }
 
   return order;
-}
-
-/**
- * Remove every key that is not in `ids` (used to prune maps and sets).
- * @template T
- * @param {Map<string, T> | Set<string>} collection
- * @param {string[]} ids
- * @returns {Map<string, T> | Set<string>}
- */
-export function keepOnly(collection, ids) {
-  const keep = new Set(ids);
-  for (const key of [...collection.keys()]) {
-    if (!keep.has(key)) collection.delete(key);
-  }
-  return collection;
 }

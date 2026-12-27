@@ -4,7 +4,7 @@ Paste the links you copied from your YouTube **Watch Later** page and get a thum
 3–5 bullet summary for every video — with the sponsor reads, VPN pitches and "use code" junk removed.
 
 Summaries are stored in **your browser's local storage**, so re-pasting an updated list only
-summarises what is new and drops anything you removed.
+summarises what is new — pasting never deletes a summary you already have.
 
 ![Publish container](https://github.com/clove3am/yt-summarizer/actions/workflows/docker.yml/badge.svg)
 
@@ -20,10 +20,12 @@ summarises what is new and drops anything you removed.
   links, merch plugs and "like and subscribe" filler, and a second filter removes any leftovers.
 - **Local-first** — summaries never leave the browser; the server is stateless, holds no database
   and keeps your API key private.
-- **Re-run friendly** — videos already in the library are reused without another API call; videos
-  no longer in the pasted list are removed.
-- **Favourites** — star a card and it stays in the library even when it drops out of your pasted
-  list; unfavourite it (or clear the library) to let it go. The ★ Favourites chip filters to them.
+- **Additive pastes** — videos already in the library are reused without another API call, and
+  videos missing from the new paste stay put. Nothing is deleted unless you say so.
+- **Favourites** — star a card to pin it for the ★ Favourites filter; the star survives reloads.
+- **Housekeeping** — copy a video's URL, delete a single summary (with an 8-second **Undo**), or
+  delete everything from the ⋮ menu.
+- **Export** — ⋮ → *Export summaries (.txt)* downloads the whole library as plain text.
 - **Polite pacing** — yt-dlp lookups start 1–10 s apart (random, configurable) so a long list does not
   hammer YouTube; extractions and summaries still overlap.
 - **Home-server ready** — one small multi-arch container (amd64/arm64), health endpoint, optional
@@ -46,8 +48,8 @@ browser (localStorage)                 server (stateless)              upstream
    Mistral for 3–5 bullets in JSON. If captions are unavailable it retries with another YouTube
    player client, then falls back to the description.
 5. The finished card (metadata + summary + source + model + timestamp) is saved in the browser.
-6. Ids that are no longer in the pasted list are pruned from the library — except favourited ones,
-   which are appended and kept until you unfavourite them.
+6. The paste is merged into the library: new ids are added in paste order and every older summary
+   stays (the paste's ids come first, then the rest). Deleting is always an explicit action.
 
 ## Quick start
 
@@ -274,9 +276,11 @@ when the API key is missing.
 - **Storage.** Summaries are per browser profile. Clearing site data removes them; there is no server
   backup. Roughly 1–2 KB per video, comfortably inside the 5 MB `localStorage` budget for hundreds of
   videos.
-- **Favourites are local too.** The star, the kept-across-pastes list and the last pasted list all
-  live in `localStorage`. Unfavouriting a video that is not in your current paste removes it straight
-  away; *Clear library* removes everything, stars included.
+- **Favourites and deletes are local too.** The stars and the library live in `localStorage`.
+  *Delete all summaries* (⋮ menu) removes everything, stars included; deleting one card offers an
+  **Undo** for a few seconds.
+- **Exports are plain text.** The file is named `yt-summaries-YYYY-MM-DD.txt` and lists each video's
+  title, channel, publish date, length, URL, summary source and bullets, with ★ on favourites.
 - **Failures are per video.** A dead or region-blocked link renders an error card with its own **Try
   again** button; the rest of the list is unaffected. Use the ⋮ menu for *Retry failed videos* or
   *Summarise all again*.
