@@ -80,13 +80,19 @@ def _best_entry(entries: Any, min_votes: int) -> dict[str, Any] | None:
     return best
 
 
-def parse_branding(payload: Any, min_votes: int = 1) -> Branding | None:
+def parse_branding(
+    payload: Any,
+    min_votes: int = 1,
+    *,
+    titles: bool = True,
+    thumbnails: bool = True,
+) -> Branding | None:
     if not isinstance(payload, dict):
         return None
 
     branding = Branding()
 
-    best_title = _best_entry(payload.get("titles"), min_votes)
+    best_title = _best_entry(payload.get("titles"), min_votes) if titles else None
     if best_title:
         title = clean_title(str(best_title.get("title") or ""))[:300]
         if title:
@@ -94,7 +100,7 @@ def parse_branding(payload: Any, min_votes: int = 1) -> Branding | None:
             branding.title_votes = _as_int(best_title.get("votes"))
             branding.title_locked = bool(best_title.get("locked"))
 
-    best_thumbnail = _best_entry(payload.get("thumbnails"), min_votes)
+    best_thumbnail = _best_entry(payload.get("thumbnails"), min_votes) if thumbnails else None
     if best_thumbnail:
         timestamp = best_thumbnail.get("timestamp")
         if isinstance(timestamp, (int, float)) and timestamp >= 0:
@@ -128,6 +134,8 @@ async def fetch_branding(
     """Fetch DeArrow submissions. Never raises: ``None`` means "no data"."""
     if not settings.dearrow_enabled:
         return None
+    if not settings.dearrow_titles and not settings.dearrow_thumbnails:
+        return None
 
     url = f"{settings.dearrow_base_url.rstrip('/')}/api/branding"
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
@@ -151,7 +159,12 @@ async def fetch_branding(
         log.info("DeArrow returned invalid JSON for %s", video_id)
         return None
 
-    return parse_branding(payload, settings.dearrow_min_votes)
+    return parse_branding(
+        payload,
+        settings.dearrow_min_votes,
+        titles=settings.dearrow_titles,
+        thumbnails=settings.dearrow_thumbnails,
+    )
 
 
 def apply_branding(video: Video, branding: Branding | None) -> Video:

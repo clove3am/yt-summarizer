@@ -59,6 +59,8 @@ def test_health(client):
     assert body["ytdlp"]
     assert "mistralConfigured" in body
     assert "dearrowEnabled" in body
+    assert "dearrowTitles" in body
+    assert "dearrowThumbnails" in body
     assert response.headers["cache-control"] == "no-store"
 
 

@@ -16,9 +16,10 @@ summarises what is new — pasting never deletes a summary you already have.
   and captions, [Mistral Small](https://mistral.ai/) writes the summary.
 - **Inferred summaries are labelled** — if a video has no usable captions, the description is used
   instead and the card is badged *Inferred from description*.
-- **DeArrow titles and thumbnails** — where the community has submitted a better title or thumbnail
-  frame on [DeArrow](https://dearrow.ajay.app), the card uses it and shows the original title; the
-  summariser is told both so the bullets stay accurate. DeArrow being down never blocks a summary.
+- **DeArrow titles (thumbnails opt-in)** — where the community has submitted a better title on
+  [DeArrow](https://dearrow.ajay.app), the card uses it and shows the original title; the summariser
+  is told both so the bullets stay accurate. Crowd thumbnails are available but **off by default**
+  (`DEARROW_THUMBNAILS=true` to enable). DeArrow being down never blocks a summary.
 - **No ads in the summary** — the prompt explicitly drops sponsor segments, promo codes, affiliate
   links, merch plugs and "like and subscribe" filler, and a second filter removes any leftovers.
 - **Local-first** — summaries never leave the browser; the server is stateless, holds no database
@@ -139,7 +140,9 @@ echo "$GHCR_PAT" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
 | `HTTP_TIMEOUT` | `45` | Mistral request timeout, seconds. |
 | `YTDLP_STAGGER_MIN` | `1` | Minimum random pause between YouTube lookups, seconds. |
 | `YTDLP_STAGGER_MAX` | `10` | Maximum random pause between YouTube lookups. Set both to `0` to disable. |
-| `DEARROW_ENABLED` | `true` | Use DeArrow crowd-sourced titles/thumbnails when available. |
+| `DEARROW_ENABLED` | `true` | Master switch for all DeArrow lookups. |
+| `DEARROW_TITLES` | `true` | Use crowd-sourced titles when available. |
+| `DEARROW_THUMBNAILS` | `false` | Use crowd-sourced thumbnail frames; YouTube's thumbnail stays by default. |
 | `DEARROW_BASE_URL` | `https://sponsor.ajay.app` | DeArrow API base; point at a mirror if you prefer. |
 | `DEARROW_TIMEOUT` | `5` | Seconds to wait for DeArrow before falling back to YouTube metadata. |
 | `DEARROW_MIN_VOTES` | `1` | Minimum votes for an unlocked title/thumbnail submission (locked ones always win). |
@@ -241,8 +244,8 @@ tests/           pytest + Deno tests
     "channel": "…",
     "channelUrl": "…",
     "duration": 213,
-    "thumbnail": "https://dearrow-thumb.ajay.app/api/v1/getThumbnail?videoID=dQw4w9WgXcQ&time=3.923",
-    "thumbnailSource": "dearrow",
+    "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+    "thumbnailSource": "youtube",
     "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     "publishedAt": "2026-01-02",
     "viewCount": 1234,
@@ -266,9 +269,11 @@ with `400` for a malformed id, `422` for unavailable videos, `502` for upstream 
 when the API key is missing.
 
 `titleSource`/`thumbnailSource` are `dearrow` or `youtube`; `originalTitle` holds the YouTube title
-when DeArrow renamed the card.
+when DeArrow renamed the card. With `DEARROW_THUMBNAILS=true`, `thumbnail` points at
+`dearrow-thumb.ajay.app` and `thumbnailSource` becomes `dearrow`.
 
-`GET /api/health` returns `{ ok, model, ytdlp, mistralConfigured, authEnabled, ytdlpStagger, dearrowEnabled }`.
+`GET /api/health` returns
+`{ ok, model, ytdlp, mistralConfigured, authEnabled, ytdlpStagger, dearrowEnabled, dearrowTitles, dearrowThumbnails }`.
 
 ## Notes and limits
 
@@ -299,9 +304,11 @@ when DeArrow renamed the card.
 - **Exports are plain text.** The file is named `yt-summaries-YYYY-MM-DD.txt` and lists each video's
   title, original title (when DeArrow renamed it), channel, publish date, length, URL, summary source
   and bullets, with ★ on favourites.
-- **DeArrow is optional and best-effort.** Titles/thumbnails are used only when submissions exist and
-  pass the vote threshold; cards are badged *DeArrow title* and keep the original title visible.
-  Set `DEARROW_ENABLED=false` to stay entirely on YouTube metadata.
+- **DeArrow is optional and best-effort.** Titles are on by default; crowd thumbnails are opt-in via
+  `DEARROW_THUMBNAILS=true`. Submissions must pass the vote threshold, cards are badged *DeArrow title*
+  and keep the original title visible. `DEARROW_ENABLED=false` or `DEARROW_TITLES=false` narrows or
+  disables the lookups. Settings apply to newly summarised videos; existing cards keep what they have
+  (use *Summarise all again* to refresh them).
 - **Failures are per video.** A dead or region-blocked link renders an error card with its own **Try
   again** button; the rest of the list is unaffected. Use the ⋮ menu for *Retry failed videos* or
   *Summarise all again*.
@@ -311,7 +318,8 @@ when DeArrow renamed the card.
 - The Mistral key lives in the container environment and is never sent to the browser.
 - The server stores nothing: no database, no transcript cache, no logs of your library. Only request
   metadata (video id, timings, summary source) appears in container logs.
-- Thumbnails come from `i.ytimg.com` and, when DeArrow supplies one, `dearrow-thumb.ajay.app`.
+- Thumbnails come from `i.ytimg.com`; with `DEARROW_THUMBNAILS=true` they can also come from
+  `dearrow-thumb.ajay.app`.
 - DeArrow lookups send only the public video id to `sponsor.ajay.app` (or your `DEARROW_BASE_URL`);
   disable them with `DEARROW_ENABLED=false`. Everything else is same-origin.
 

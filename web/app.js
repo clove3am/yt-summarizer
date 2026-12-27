@@ -634,7 +634,14 @@ function updateFooter() {
   }
   const bits = [`Mistral ${state.health.model}`, `yt-dlp ${state.health.ytdlp}`];
   if (typeof state.health.dearrowEnabled === "boolean") {
-    bits.push(`DeArrow ${state.health.dearrowEnabled ? "on" : "off"}`);
+    if (!state.health.dearrowEnabled) {
+      bits.push("DeArrow off");
+    } else {
+      const parts = [];
+      if (state.health.dearrowTitles !== false) parts.push("titles");
+      if (state.health.dearrowThumbnails) parts.push("thumbs");
+      bits.push(`DeArrow ${parts.length ? parts.join("+") : "on"}`);
+    }
   }
   el.footerMeta.textContent = bits.join(" · ");
 }

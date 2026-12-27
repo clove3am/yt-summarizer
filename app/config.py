@@ -52,6 +52,8 @@ class Settings:
     ytdlp_stagger_min: float = 1.0
     ytdlp_stagger_max: float = 10.0
     dearrow_enabled: bool = True
+    dearrow_titles: bool = True
+    dearrow_thumbnails: bool = False
     dearrow_base_url: str = "https://sponsor.ajay.app"
     dearrow_timeout: float = 5.0
     dearrow_min_votes: int = 1
@@ -88,6 +90,8 @@ def load_settings() -> Settings:
         ytdlp_stagger_min=stagger_min,
         ytdlp_stagger_max=stagger_max,
         dearrow_enabled=_env_bool("DEARROW_ENABLED", True),
+        dearrow_titles=_env_bool("DEARROW_TITLES", True),
+        dearrow_thumbnails=_env_bool("DEARROW_THUMBNAILS", False),
         dearrow_base_url=(os.environ.get("DEARROW_BASE_URL", "").strip() or "https://sponsor.ajay.app").rstrip("/"),
         dearrow_timeout=min(20.0, max(1.0, _env_float("DEARROW_TIMEOUT", 5.0))),
         dearrow_min_votes=min(100, max(0, _env_int("DEARROW_MIN_VOTES", 1))),

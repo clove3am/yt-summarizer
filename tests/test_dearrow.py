@@ -156,6 +156,38 @@ def test_apply_branding_without_data_is_a_noop():
     assert result.thumbnail_source == "youtube"
 
 
+def make_branding_payload():
+    return {
+        "titles": [{"title": "Crowd title", "original": False, "votes": 3, "locked": False}],
+        "thumbnails": [{"timestamp": 9.5, "original": False, "votes": 2, "locked": False}],
+    }
+
+
+def test_parse_branding_can_skip_thumbnails():
+    branding = parse_branding(make_branding_payload(), thumbnails=False)
+    assert branding is not None
+    assert branding.title == "Crowd title"
+    assert branding.thumbnail_time is None
+
+
+def test_parse_branding_can_skip_titles():
+    branding = parse_branding(make_branding_payload(), titles=False)
+    assert branding is not None
+    assert branding.title is None
+    assert branding.thumbnail_time == 9.5
+
+
+def test_parse_branding_returns_none_when_both_disabled():
+    assert parse_branding(make_branding_payload(), titles=False, thumbnails=False) is None
+
+
+def test_settings_default_to_titles_on_and_thumbnails_off():
+    settings = make_settings()
+    assert settings.dearrow_enabled is True
+    assert settings.dearrow_titles is True
+    assert settings.dearrow_thumbnails is False
+
+
 async def test_fetch_branding_parses_a_response():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.params["videoID"] == VIDEO_ID
@@ -169,11 +201,25 @@ async def test_fetch_branding_parses_a_response():
         )
 
     branding = await fetch_branding(
-        VIDEO_ID, make_settings(), transport=httpx.MockTransport(handler)
+        VIDEO_ID,
+        make_settings(dearrow_thumbnails=True),
+        transport=httpx.MockTransport(handler),
     )
     assert branding is not None
     assert branding.title == "Crowd title"
     assert branding.thumbnail_time == 9.5
+
+
+async def test_fetch_branding_keeps_youtube_thumbnail_by_default():
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=make_branding_payload())
+
+    branding = await fetch_branding(
+        VIDEO_ID, make_settings(), transport=httpx.MockTransport(handler)
+    )
+    assert branding is not None
+    assert branding.title == "Crowd title"
+    assert branding.thumbnail_time is None
 
 
 async def test_fetch_branding_handles_404_and_errors():
@@ -192,6 +238,23 @@ async def test_fetch_branding_handles_404_and_errors():
         await fetch_branding(VIDEO_ID, make_settings(), transport=httpx.MockTransport(broken))
         is None
     )
+
+
+async def test_fetch_branding_is_skipped_when_titles_and_thumbnails_are_off():
+    called = False
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(500)
+
+    result = await fetch_branding(
+        VIDEO_ID,
+        make_settings(dearrow_titles=False, dearrow_thumbnails=False),
+        transport=httpx.MockTransport(handler),
+    )
+    assert result is None
+    assert called is False
 
 
 async def test_fetch_branding_is_skipped_when_disabled():

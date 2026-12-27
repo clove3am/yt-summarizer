@@ -56,7 +56,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="YouTube Watch Later Digest",
-    version="1.4.0",
+    version="1.5.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -127,6 +127,8 @@ async def health() -> dict:
             "max": settings.ytdlp_stagger_max,
         },
         "dearrowEnabled": settings.dearrow_enabled,
+        "dearrowTitles": settings.dearrow_titles,
+        "dearrowThumbnails": settings.dearrow_thumbnails,
     }
 
 
